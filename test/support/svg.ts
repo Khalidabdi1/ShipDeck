@@ -97,7 +97,8 @@ function drawShape(ch: string, x: number, y: number, fg: string): string | null 
   if (round) {
     const hx = round[0] === "r" ? x + CELL_W : x
     const vy = round[1] === "d" ? y + CELL_H : y
-    return `<path d="M${hx} ${cy}Q${cx} ${cy} ${cx} ${vy === y ? cy - 0 : cy}V${vy}" stroke="${fg}" stroke-width="1.5" fill="none" shape-rendering="geometricPrecision"/>`
+    return `<path d="M${hx} ${cy}Q${cx} ${cy} ${cx} ${vy}" stroke="${fg}" stroke-width="1.5" fill="none" shape-rendering="geometricPrecision"/>`
   }
+  if (ch === "▎") return `<rect x="${x}" y="${y}" width="${CELL_W / 4}" height="${CELL_H}" fill="${fg}"/>`
   return null
 }

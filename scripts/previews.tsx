@@ -1,6 +1,31 @@
 import type { ReactNode } from "react"
-import { Wordmark } from "../src/tui/components/Wordmark"
+import {
+  Actor,
+  KeyHint,
+  KeyHints,
+  NavItem,
+  Notice,
+  Option,
+  Pane,
+  Platform,
+  Progress,
+  Rule,
+  Status,
+  Wordmark,
+} from "../src/tui/components"
 import { color } from "../src/tui/theme"
+
+function preview(width: number, height: number, content: ReactNode) {
+  return {
+    width,
+    height,
+    node: () => (
+      <box width="100%" height="100%" padding={1} flexDirection="column" backgroundColor={color.ground}>
+        {content}
+      </box>
+    ),
+  }
+}
 
 export const previews: Record<string, { width: number; height: number; node: () => ReactNode }> = {
   wordmark: {
@@ -12,4 +37,101 @@ export const previews: Record<string, { width: number; height: number; node: () 
       </box>
     ),
   },
+  navitem: preview(
+    24,
+    5,
+    <>
+      <NavItem label="Builds" count={1} active />
+      <NavItem label="Updates" count={0} />
+      <NavItem label="Settings" />
+    </>,
+  ),
+  pane: preview(
+    32,
+    9,
+    <box flexDirection="column" gap={1}>
+      <Pane title="Builds (6)" focused>
+        <text fg={color.ink}>Production build</text>
+      </Pane>
+      <Pane title="Updates">
+        <text fg={color.ink}>All channels up to date</text>
+      </Pane>
+    </box>,
+  ),
+  keyhint: preview(18, 3, <KeyHint keyName="↵" label="open" />),
+  keyhints: preview(
+    32,
+    3,
+    <KeyHints
+      hints={[
+        ["↵", "open"],
+        ["↑↓", "move"],
+        ["q", "quit"],
+      ]}
+    />,
+  ),
+  status: preview(
+    26,
+    7,
+    <>
+      <Status state="ok" label="published" />
+      <Status state="running" label="building" />
+      <Status state="failed" label="gradle error" />
+      <Status state="queued" label="waiting for runner" />
+      <Status state="canceled" label="canceled" />
+    </>,
+  ),
+  platform: preview(
+    12,
+    4,
+    <>
+      <Platform os="ios" />
+      <Platform os="android" />
+    </>,
+  ),
+  progress: preview(
+    26,
+    5,
+    <>
+      <Progress width={24} percent={0} />
+      <Progress width={24} percent={62} />
+      <Progress width={24} percent={100} />
+    </>,
+  ),
+  option: preview(
+    34,
+    5,
+    <>
+      <Option label="production" hint="App stores" selected />
+      <Option label="preview" hint="Internal builds" />
+      <Option label="development" />
+    </>,
+  ),
+  notice: preview(
+    38,
+    12,
+    <box flexDirection="column" gap={1}>
+      <Notice
+        tone="error"
+        title="Build failed"
+        body={"Gradle exited with code 1.\nSee the build logs for details."}
+        actions={[
+          ["r", "retry"],
+          ["l", "logs"],
+        ]}
+      />
+      <Notice tone="warn" title="Credentials expire soon" body="Renew before the next release." />
+      <Notice tone="info" title="Build queued" body="Waiting for an available runner." />
+    </box>,
+  ),
+  actor: preview(
+    24,
+    5,
+    <>
+      <Actor kind="agent" name="release agent" />
+      <Actor kind="ci" name="GitHub Actions" />
+      <Actor kind="human" name="Khalid" />
+    </>,
+  ),
+  rule: preview(32, 3, <Rule />),
 }
