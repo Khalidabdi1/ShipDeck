@@ -1,4 +1,6 @@
 import type { ReactNode } from "react"
+import { demoDeck } from "../src/core/demo"
+import { Shell } from "../src/tui/app/Shell"
 import {
   Actor,
   KeyHint,
@@ -13,6 +15,7 @@ import {
   Status,
   Wordmark,
 } from "../src/tui/components"
+import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
 import { color } from "../src/tui/theme"
 
 function preview(width: number, height: number, content: ReactNode) {
@@ -134,4 +137,13 @@ export const previews: Record<string, { width: number; height: number; node: () 
     </>,
   ),
   rule: preview(32, 3, <Rule />),
+  builds: {
+    width: 112,
+    height: 26,
+    node: () => (
+      <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={buildsHints}>
+        <BuildsScreen deck={demoDeck()} selected={0} cols={112} />
+      </Shell>
+    ),
+  },
 }

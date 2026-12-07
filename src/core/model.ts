@@ -1,0 +1,216 @@
+/**
+ * The data every screen renders. The TUI never reads files or calls APIs itself: the core layer
+ * builds a `Deck` snapshot and the screens draw it.
+ */
+
+export type Os = "ios" | "android"
+export type BuildState = "queued" | "running" | "ok" | "failed" | "canceled"
+export type ActorKind = "human" | "agent" | "ci"
+
+export interface Actor {
+  kind: ActorKind
+  name: string
+}
+
+export interface Project {
+  name: string
+  /** Absolute path to the project root */
+  root: string
+  /** Display path, e.g. ~/code/harbor-app */
+  displayPath: string
+  bundleId: string
+  sdk: string
+  version: string
+  buildNumber: number
+}
+
+export interface Runner {
+  id: string
+  kind: "local" | "ssh"
+  /** user@host for ssh runners */
+  host?: string
+  os: "macos" | "linux"
+  osVersion: string
+  cores: number
+  xcode?: string
+  jdk?: string
+  androidSdk?: string
+  node?: string
+  online: boolean
+  /** Builds currently running on it */
+  busy: number
+  /** Disk used by caches, in bytes */
+  cacheBytes?: number
+}
+
+export interface BuildStep {
+  name: string
+  state: BuildState
+  /** Duration in ms once finished */
+  durationMs?: number
+  note?: string
+}
+
+export interface BuildTriage {
+  /** Short status, e.g. "JDK 17 needed" */
+  summary: string
+  title: string
+  cause: string
+  fix: string
+  /** Index into the log of the line that matters */
+  logLine?: number
+  autoFix?: { label: string; command: string }
+}
+
+export interface Build {
+  id: number
+  os: Os
+  profile: string
+  version: string
+  buildNumber: number
+  state: BuildState
+  /** 0–100 while running */
+  progress?: number
+  runner: string
+  by: Actor
+  /** Agent session that started it, if any */
+  sessionId?: string
+  commit: string
+  branch: string
+  createdAt: number
+  finishedAt?: number
+  steps: BuildStep[]
+  artifact?: string
+  cache?: { hits: number; total: number; savedMs: number }
+  triage?: BuildTriage
+}
+
+export interface Submission {
+  id: number
+  buildId: number
+  store: "app-store" | "play"
+  track: string
+  state: BuildState
+  label: string
+  createdAt: number
+  by: Actor
+}
+
+export interface Channel {
+  name: string
+  branch: string
+  runtimeVersion: string
+  rolloutPercent: number
+  updateId?: string
+}
+
+export interface Update {
+  id: string
+  channel: string
+  message: string
+  runtimeVersion: string
+  platforms: Os[]
+  createdAt: number
+  by: Actor
+  /** Devices that have fetched it */
+  devices: number
+  rolloutPercent: number
+  fingerprint: string
+}
+
+export interface Credential {
+  id: string
+  os: Os
+  kind: "distribution-cert" | "development-cert" | "provisioning-profile" | "push-key" | "keystore" | "store-key"
+  name: string
+  detail: string
+  expiresAt?: number
+  state: "ok" | "expiring" | "expired" | "missing"
+}
+
+export interface EnvVar {
+  name: string
+  /** Per profile: value, or null when unset in that profile */
+  values: Record<string, string | null>
+  secret: boolean
+}
+
+export interface Device {
+  id: string
+  os: Os
+  name: string
+  model: string
+  udid: string
+  owner: string
+  registered: boolean
+  inProfile: boolean
+}
+
+export type Permission = "always" | "ask" | "never"
+
+export interface Agent {
+  id: string
+  kind: "agent" | "ci"
+  name: string
+  via: string
+  lastAction: string
+  lastActionAt: number
+  working: boolean
+  paused: boolean
+  permissions: Record<AgentAction, Permission>
+}
+
+export type AgentAction = "read" | "build" | "publishPreview" | "submit" | "publishProduction" | "credentials"
+
+export interface Approval {
+  id: string
+  agentId: string
+  action: AgentAction
+  summary: string
+  reason: string
+  createdAt: number
+  sessionId?: string
+}
+
+export interface SessionEvent {
+  at: number
+  state: BuildState | "waiting"
+  tool: string
+  text: string
+  note?: string
+}
+
+export interface AgentSession {
+  id: string
+  agentId: string
+  startedBy: Actor
+  task: string
+  startedAt: number
+  events: SessionEvent[]
+}
+
+export interface Deck {
+  project: Project
+  runners: Runner[]
+  builds: Build[]
+  submissions: Submission[]
+  channels: Channel[]
+  updates: Update[]
+  credentials: Credential[]
+  env: EnvVar[]
+  profiles: string[]
+  devices: Device[]
+  agents: Agent[]
+  approvals: Approval[]
+  sessions: AgentSession[]
+  config: ConfigEntry[]
+  /** "now" for relative ages; injectable for deterministic tests */
+  now: number
+}
+
+export interface ConfigEntry {
+  key: string
+  value: string
+  source: "shipdeck.json" | "eas.json" | "app.json" | "default" | "env"
+  note?: string
+}
