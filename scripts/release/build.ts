@@ -39,8 +39,8 @@ for (const t of targets) {
   mkdirSync(join(dir, "bin"), { recursive: true })
   const exe = join(dir, "bin", t.os === "win32" ? "shipdeck.exe" : "shipdeck")
   const args = ["build", "--compile", "--minify", `--target=${t.bun}`, "src/cli/main.ts", "--outfile", exe]
-  // OpenTUI picks the musl library from this variable at run time; bake it into musl builds.
-  if (t.libc === "musl") args.push("--define", 'process.env.OPENTUI_LIBC="musl"')
+  // OpenTUI picks glibc or musl from this variable at run time; baking it in keeps the other library out.
+  if (t.libc) args.push("--define", `process.env.OPENTUI_LIBC="${t.libc}"`)
   const build = Bun.spawnSync(["bun", ...args], { cwd: root, stdout: "inherit", stderr: "inherit" })
   if (!build.success) throw new Error(`bun build failed for ${t.pkg}`)
 
