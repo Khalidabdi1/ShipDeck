@@ -1,0 +1,100 @@
+# Publishes ShipDeck to npm. It never runs on its own: a maintainer pushes a
+# vX.Y.Z tag (after bumping package.json and CHANGELOG.md), or starts it by hand.
+# Started by hand, it defaults to a dry run that builds and packs everything
+# without publishing.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and pack only, don't publish"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # create the GitHub Release
+  id-token: write # npm provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: npm
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the tag matches package.json
+        if: github.event_name == 'push'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $version"
+            exit 1
+          fi
+
+      # Every platform's OpenTUI library is needed to cross-compile.
+      - run: bun install --frozen-lockfile --os='*' --cpu='*'
+      - run: bun run typecheck && bun run lint && bun test
+
+      - name: Build binaries and npm packages
+        run: bun scripts/release/build.ts
+
+      - name: Smoke-test the Linux binary
+        run: |
+          dist/npm/shipdeck-cli-linux-x64/bin/shipdeck --version
+          dist/npm/shipdeck-cli-linux-x64/bin/shipdeck --help
+
+      - name: Pack
+        run: |
+          mkdir -p dist/tarballs
+          for dir in dist/npm/*/; do (cd "$dir" && npm pack --pack-destination ../../tarballs); done
+          ls -la dist/tarballs
+
+      # Platform packages first, so the launcher never points at a version that isn't there yet.
+      - name: Publish to npm
+        if: env.DRY_RUN != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for dir in dist/npm/shipdeck-cli-*/; do
+            npm publish "$dir" --access public --provenance
+          done
+          npm publish dist/npm/shipdeck-cli --access public --provenance
+
+      - name: Archive binaries for the GitHub Release
+        if: env.DRY_RUN != 'true'
+        run: |
+          mkdir -p dist/release
+          for dir in dist/npm/shipdeck-cli-*/; do
+            name=$(basename "$dir")
+            tar -czf "dist/release/$name.tar.gz" -C "$dir" bin licenses LICENSE
+          done
+
+      - name: Create the GitHub Release
+        if: env.DRY_RUN != 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## \\[?"v {f=1; next} f && /^## / {exit} f' CHANGELOG.md > dist/notes.md
+          gh release create "$GITHUB_REF_NAME" dist/release/*.tar.gz --title "ShipDeck $GITHUB_REF_NAME" --notes-file dist/notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarballs
+          path: dist/tarballs
