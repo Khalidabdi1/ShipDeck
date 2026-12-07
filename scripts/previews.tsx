@@ -16,6 +16,8 @@ import {
   Status,
   Wordmark,
 } from "../src/tui/components"
+import { paneInnerWidth } from "../src/tui/format"
+import { BuildLogScreen, buildLogHints } from "../src/tui/screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
 import { color } from "../src/tui/theme"
 
@@ -151,5 +153,18 @@ export const previews: Record<string, { width: number; height: number; node: () 
     width: 80,
     height: 20,
     node: () => <App deck={demoDeck()} />,
+  },
+  buildlog: {
+    width: 112,
+    height: 28,
+    node: () => {
+      const deck = demoDeck()
+      const build = deck.builds[0]!
+      return (
+        <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={buildLogHints}>
+          <BuildLogScreen build={build} log={deck.logs[42] ?? []} now={deck.now} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
   },
 }

@@ -174,5 +174,18 @@ export function demoDeck(now = NOW): Deck {
     approvals: [],
     sessions: [],
     config: [],
+    logs: {
+      42: [
+        [14, 2, 51, "CompileSwift normal arm64 ExpoModulesCore/AppContext.swift"],
+        [14, 2, 52, "CompileC RNScreens/RNSScreenStack.mm"],
+        [14, 2, 54, "warning: 'UIApplication.openURL' was deprecated in iOS 10.0"],
+        [14, 2, 57, "Ld Harbor.app/Harbor normal arm64"],
+        [14, 3, 1, "▸ Compiling 812 of 1,304 files"],
+      ].map(([h, m, sec, text]) => ({
+        at: Date.UTC(2026, 11, 7, h as number, m as number, sec as number),
+        stream: "out" as const,
+        text: text as string,
+      })),
+    },
   }
 }

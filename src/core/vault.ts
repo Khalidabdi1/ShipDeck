@@ -98,9 +98,18 @@ export async function openVault(dir: string): Promise<Vault> {
     return join(scopeDir(scope), `${name}.age`)
   }
 
+  const get = async (scope: string, name: string): Promise<Uint8Array> => {
+    const path = entryPath(scope, name)
+    if (!existsSync(path)) throw new Error(`Vault has no "${name}" in ${scope}.`)
+    const d = new Decrypter()
+    d.addIdentity(identity)
+    return d.decrypt(readFileSync(path))
+  }
+
   return {
     dir,
     recipient,
+    get,
     async put(scope, name, data, meta) {
       const path = entryPath(scope, name)
       ensureDir(scopeDir(scope))
@@ -118,15 +127,8 @@ export async function openVault(dir: string): Promise<Vault> {
       writeIndex(scope, [...readIndex(scope).filter((x) => x.name !== name), entry])
       return entry
     },
-    async get(scope, name) {
-      const path = entryPath(scope, name)
-      if (!existsSync(path)) throw new Error(`Vault has no "${name}" in ${scope}.`)
-      const d = new Decrypter()
-      d.addIdentity(identity)
-      return d.decrypt(readFileSync(path))
-    },
     async getText(scope, name) {
-      return new TextDecoder().decode(await this.get(scope, name))
+      return new TextDecoder().decode(await get(scope, name))
     },
     has(scope, name) {
       return existsSync(entryPath(scope, name))

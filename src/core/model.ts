@@ -85,6 +85,12 @@ export interface Build {
   triage?: BuildTriage
 }
 
+export interface LogLine {
+  at: number
+  stream: "out" | "err" | "step"
+  text: string
+}
+
 export interface Submission {
   id: number
   buildId: number
@@ -204,6 +210,8 @@ export interface Deck {
   approvals: Approval[]
   sessions: AgentSession[]
   config: ConfigEntry[]
+  /** Recent log lines per build id (the TUI tails these; the full log stays in the store) */
+  logs: Record<number, LogLine[]>
   /** "now" for relative ages; injectable for deterministic tests */
   now: number
 }

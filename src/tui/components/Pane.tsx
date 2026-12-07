@@ -2,11 +2,22 @@ import { TextAttributes } from "@opentui/core"
 import type { ReactNode } from "react"
 import { color } from "../theme"
 
-export function Pane({ title, focused = false, children }: { title: string; focused?: boolean; children: ReactNode }) {
+export function Pane({
+  title,
+  focused = false,
+  grow = false,
+  children,
+}: {
+  title: string
+  focused?: boolean
+  /** Take the leftover height of the column (log panes); other panes keep their content height. */
+  grow?: boolean
+  children: ReactNode
+}) {
   const borderColor = focused ? color.accent : color.line
 
   return (
-    <box flexDirection="column">
+    <box flexDirection="column" flexShrink={grow ? 1 : 0} flexGrow={grow ? 1 : 0} overflow="hidden">
       {/* The native box title cannot render bold text. */}
       <box flexDirection="row" height={1} flexShrink={0}>
         <text fg={borderColor} flexShrink={0}>
