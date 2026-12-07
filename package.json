@@ -1,0 +1,55 @@
+{
+  "name": "shipdeck-cli",
+  "version": "0.0.0",
+  "description": "Self-hosted, open-source EAS for Expo: build, submit and ship over-the-air updates from your terminal.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Khalid Abdi",
+  "homepage": "https://github.com/Khalidabdi1/ShipDeck#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Khalidabdi1/ShipDeck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Khalidabdi1/ShipDeck/issues"
+  },
+  "keywords": [
+    "expo",
+    "react-native",
+    "eas",
+    "cli",
+    "tui",
+    "ios",
+    "android",
+    "app-store",
+    "google-play",
+    "ota-updates",
+    "self-hosted"
+  ],
+  "private": true,
+  "bin": {
+    "shipdeck": "./src/cli/main.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/cli/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "bun test",
+    "check": "bun run typecheck && bun run lint && bun test"
+  },
+  "engines": {
+    "bun": ">=1.3.14"
+  },
+  "dependencies": {
+    "@opentui/core": "0.9.17",
+    "@opentui/react": "0.9.17",
+    "react": "^19.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "typescript": "^7.0.2"
+  }
+}
