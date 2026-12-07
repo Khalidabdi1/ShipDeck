@@ -40,7 +40,7 @@ jobs:
         with:
           bun-version-file: .bun-version
       # Linux builds reference both OpenTUI's glibc and musl libraries, so install every platform's.
-      - run: bun install --frozen-lockfile --os='*' --cpu='*'
+      - run: bun install --frozen-lockfile --os='*' --cpu='*' --libc='*'
       - name: Compile for this machine
         run: bun build --compile src/cli/main.ts --outfile dist/shipdeck
       - name: Run the binary

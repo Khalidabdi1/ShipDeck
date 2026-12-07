@@ -48,7 +48,7 @@ jobs:
           fi
 
       # Every platform's OpenTUI library is needed to cross-compile.
-      - run: bun install --frozen-lockfile --os='*' --cpu='*'
+      - run: bun install --frozen-lockfile --os='*' --cpu='*' --libc='*'
       - run: bun run typecheck && bun run lint && bun test
 
       - name: Build binaries and npm packages
