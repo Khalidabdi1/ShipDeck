@@ -1,0 +1,47 @@
+name: Bug report
+description: Report something that goes wrong in ShipDeck
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/Khalidabdi1/ShipDeck/security/advisories/new).
+        Remove secrets from any logs, configs or screenshots before posting.
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include the error message or a screenshot if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the command and say whether it happens in the demo or an Expo project.
+      placeholder: |
+        1. Run ...
+        2. Press ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ShipDeck version or commit
+      description: For a source checkout, include the commit from git rev-parse --short HEAD.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your OS, terminal and Bun version. For an Expo project, include the Expo SDK version.
+    validations:
+      required: true

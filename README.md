@@ -4,6 +4,217 @@
 
 # ShipDeck
 
-Ship Expo apps from your terminal: build, sign, submit to the App Store and Google Play, and push
-over-the-air updates on your own machines. No account, no server. Work in progress: see the
-[roadmap](ROADMAP.md).
+**ShipDeck is an open-source terminal UI for shipping Expo apps.** It opens your project, shows
+local build history and logs, and helps you find the cause of common build failures. The goal is
+to build, sign, submit to the App Store and Google Play, and ship over-the-air updates on machines
+you control, with no ShipDeck account or hosted service.
+
+[![CI](https://github.com/Khalidabdi1/ShipDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/Khalidabdi1/ShipDeck/actions/workflows/ci.yml)
+[![MIT licence](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![npm: shipdeck-cli](https://img.shields.io/badge/npm-shipdeck--cli-CB3837.svg)](https://www.npmjs.com/package/shipdeck-cli)
+
+**ShipDeck is pre-release. v0.1.0 is not published yet.** Run the demo from source to try it today.
+
+## Screens
+
+The UI was designed on Doop first, and every screen matches its frame. The grid shows the
+approved designs, including flows you can preview in the demo while their underlying actions are
+still in development. [Doop canvas](https://doop.design/c/IMu6-qZkbe)
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/01-builds.png"><img src=".github/assets/screens/01-builds.png" alt="Build history"></a><br>
+      Build history
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/02-build-log.png"><img src=".github/assets/screens/02-build-log.png" alt="Live build log"></a><br>
+      Live build log
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/03-new-build.png"><img src=".github/assets/screens/03-new-build.png" alt="New build picker"></a><br>
+      New build picker
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/12-build-failed.png"><img src=".github/assets/screens/12-build-failed.png" alt="Build failure and likely fix"></a><br>
+      Build failure and likely fix
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/04-submit.png"><img src=".github/assets/screens/04-submit.png" alt="Store submissions"></a><br>
+      Store submissions
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/05-updates.png"><img src=".github/assets/screens/05-updates.png" alt="Update channels and rollouts"></a><br>
+      Update channels and rollouts
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/14-publish-blocked.png"><img src=".github/assets/screens/14-publish-blocked.png" alt="Publish blocked by a native change"></a><br>
+      Publish blocked by a native change
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/06-credentials.png"><img src=".github/assets/screens/06-credentials.png" alt="Signing credentials"></a><br>
+      Signing credentials
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/13-env.png"><img src=".github/assets/screens/13-env.png" alt="Environment variables and secrets"></a><br>
+      Environment variables and secrets
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/07-devices.png"><img src=".github/assets/screens/07-devices.png" alt="Device inventory"></a><br>
+      Device inventory
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/08-runners.png"><img src=".github/assets/screens/08-runners.png" alt="Runners and toolchain checks"></a><br>
+      Runners and toolchain checks
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/19-agents.png"><img src=".github/assets/screens/19-agents.png" alt="Agents and pending approvals"></a><br>
+      Agents and pending approvals
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/20-agent-session.png"><img src=".github/assets/screens/20-agent-session.png" alt="Agent session and build provenance"></a><br>
+      Agent session and build provenance
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/11-first-run.png"><img src=".github/assets/screens/11-first-run.png" alt="First-run setup"></a><br>
+      First-run setup
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/15-compact.png"><img src=".github/assets/screens/15-compact.png" alt="Compact layout under 100 columns"></a><br>
+      Compact layout under 100 columns
+    </td>
+  </tr>
+</table>
+
+## Quick start
+
+Use the Bun version in [`.bun-version`](.bun-version). Clone the repo and open the built-in demo.
+
+```sh
+git clone https://github.com/Khalidabdi1/ShipDeck.git
+cd ShipDeck
+bun install
+bun run dev -- --demo
+```
+
+To open your own Expo app today, run `bun run build` in the ShipDeck checkout. Then run the
+compiled binary at `dist/bin/shipdeck` (`shipdeck.exe` on Windows) from your Expo project directory.
+On first run, ShipDeck offers to write a starter configuration or import supported settings from
+your existing `eas.json`.
+
+Install from npm **once v0.1.0 is released**.
+
+```sh
+npm install -g shipdeck-cli
+shipdeck --demo
+```
+
+## Keys
+
+ShipDeck uses torlink-style navigation.
+
+| Key | What it does |
+| --- | --- |
+| ← / → or `h` / `l` | Move focus left to the sidebar or right to the content. On a detail page, ← goes back. |
+| `tab` | Next pane: the content's lists top to bottom, then back to the sidebar |
+| ↑ / ↓ or `k` / `j` | Move up or down and wrap. Moving past the last row of a pane continues into the next pane with selectable rows. |
+| `1`–`9` | Jump to a section |
+| `enter` | Open the selected item or enter the section from the sidebar |
+| `esc` | Go back or close the keys overlay |
+| `?` | Show all keys |
+| `q` | Quit |
+
+In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` to return to the sidebar.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `shipdeck` | Open the terminal UI in an Expo project |
+| `shipdeck --demo` | Open the built-in demo |
+| `shipdeck --version` | Print the version |
+| `shipdeck --help` | Show how to start ShipDeck |
+
+### Coming in v0.1.0
+
+- `shipdeck update` to manage over-the-air updates.
+- `shipdeck serve` to serve updates from your own storage.
+- `shipdeck mcp` to connect coding agents with scoped tokens.
+- `shipdeck ci init` to generate a GitHub Actions workflow for your runners.
+
+## How it works
+
+- **Projects and builds.** ShipDeck opens a project from your filesystem with no ShipDeck account
+  or central server. A local SQLite database stores build history and logs. Running native builds
+  on your machine or an SSH runner is planned for v0.1.0.
+- **Credentials.** The local vault in `~/.shipdeck/vault` encrypts secrets with age and stores the
+  key in the OS keychain when available. On a machine without a usable keychain, it can use a key
+  supplied through the environment or a local file with restricted permissions.
+- **Over-the-air updates.** The update code can publish an Expo export to a folder or S3-compatible
+  storage and serve updates with support for code signing using the `expo-updates` v1 protocol. The `shipdeck update` and
+  `shipdeck serve` commands are planned for v0.1.0.
+- **Agents.** Scoped agent tokens and a human approval queue are planned for v0.1.0. Store
+  submissions and production publishes will always require human approval.
+
+## Configuration
+
+Put `shipdeck.json` at the root of your Expo project. Profiles can inherit settings with
+`extends`. Here, `preview` inherits the internal distribution setting from `development`.
+
+```json
+{
+  "profiles": {
+    "development": { "distribution": "internal" },
+    "preview": { "extends": "development", "channel": "preview" },
+    "production": { "distribution": "store", "channel": "production" }
+  },
+  "runners": []
+}
+```
+
+If you already have an `eas.json`, choose **Yes, import** on first run to write the
+supported build profiles to `shipdeck.json`.
+
+## Compared with `eas build --local`
+
+Expo's local build command runs the build on your own machine and uses Expo for authentication
+and managed credentials. [Expo local build docs](https://docs.expo.dev/build-reference/local-builds/)
+
+| | `eas build --local` | ShipDeck |
+| --- | --- | --- |
+| Account | Expo login and an EAS project | No ShipDeck account or server |
+| Credentials | Managed credentials from EAS or a local `credentials.json` | Encrypted vault on your machine |
+| Where builds run | The machine running the command | Local builds and SSH runners on Mac or Linux are planned for v0.1.0 |
+| Store submit | EAS Submit runs on Expo's servers | Direct uploads to App Store Connect and Google Play are planned for v0.1.0 |
+| OTA updates | EAS Update is hosted by Expo | Folder or S3-compatible storage is implemented. The `shipdeck serve` command is planned for v0.1.0 |
+| History | Local builds stay off the EAS dashboard | Local build history and logs are implemented. Cache reporting is planned for v0.1.0 |
+| Failed builds | Inspect the build log | Triage highlights common iOS and Android errors and suggests a likely fix |
+| AI agents | No built-in agent controls in the local build command | Scoped tokens and human approval for store submits and production publishes are planned for v0.1.0 |
+
+[Doop comparison frame](.github/assets/screens/21-vs-eas-local.png)
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for what's merged, what's planned for v0.1.0, and what comes later.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and follow the
+[Code of Conduct](CODE_OF_CONDUCT.md). To disclose a vulnerability, see the
+[security policy](SECURITY.md).
+
+## Sponsor
+
+Support ShipDeck through [GitHub Sponsors](https://github.com/sponsors/Khalidabdi1).
+
+## License
+
+[MIT](LICENSE) © Khalid Abdi

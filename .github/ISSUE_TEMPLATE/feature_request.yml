@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a change to ShipDeck
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: See the [roadmap](https://github.com/Khalidabdi1/ShipDeck/blob/main/ROADMAP.md) for work already planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your workflow and where you get stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like ShipDeck to do?
+      description: For a UI change, link the relevant Doop frame if one exists.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried?
+      description: Share any workarounds or alternatives you considered.
