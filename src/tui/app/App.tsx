@@ -1,6 +1,7 @@
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { type ReactNode, useState } from "react"
 import type { Deck } from "../../core/model"
+import { pickedByDefault } from "../../core/releasenotes"
 import { buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
 import { BuildFailedScreen, buildFailedHints, lastGoodBuild } from "../screens/BuildFailed"
 import { BuildLogScreen, buildLogHints } from "../screens/BuildLog"
@@ -9,9 +10,14 @@ import { ConfigScreen, configHints } from "../screens/Config"
 import { CredentialsScreen, credentialsHints } from "../screens/Credentials"
 import { DevicesScreen, devicesHints } from "../screens/Devices"
 import { EnvScreen, envHints, envRows } from "../screens/Env"
+import { KeysOverlay, keysOverlayHints } from "../screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../screens/NewBuild"
 import { initialNewBuild, moveNewBuild, type NewBuildState } from "../screens/newBuildState"
+import { PublishBlockedScreen, publishBlockedHints } from "../screens/PublishBlocked"
+import { ReleaseNotesScreen, releaseNotesHints } from "../screens/ReleaseNotes"
 import { RunnersScreen, runnersHints } from "../screens/Runners"
+import { activeSubmissionCount, SubmitScreen, submitHints } from "../screens/Submit"
+import { UpdatesScreen, updatesHints } from "../screens/Updates"
 import { layout } from "../theme"
 import { CompactShell } from "./CompactShell"
 import { type Hint, Shell, type ShellProps } from "./Shell"
@@ -23,7 +29,11 @@ export interface AppProps {
 }
 
 /** A screen opened on top of a section (enter, n, …); esc closes it. */
-type Page = { kind: "build"; id: number } | { kind: "newBuild"; state: NewBuildState }
+type Page =
+  | { kind: "build"; id: number }
+  | { kind: "newBuild"; state: NewBuildState }
+  | { kind: "releaseNotes" }
+  | { kind: "publishBlocked"; publish: NonNullable<Deck["pendingPublish"]> }
 
 interface View {
   node: ReactNode
@@ -39,6 +49,7 @@ export function App({ deck, initialSection = "builds" }: AppProps) {
   const [section, setSection] = useState<SectionId>(initialSection)
   const [cursor, setCursor] = useState<Partial<Record<SectionId, number>>>({})
   const [page, setPage] = useState<Page | null>(null)
+  const [showKeys, setShowKeys] = useState(false)
   const [envProfile, setEnvProfile] = useState<string | null>(() =>
     deck.profiles.includes("production") ? "production" : (deck.profiles[0] ?? null),
   )
@@ -51,6 +62,12 @@ export function App({ deck, initialSection = "builds" }: AppProps) {
       renderer.destroy()
       return
     }
+    const question = key.name === "?" || key.sequence === "?"
+    if (showKeys) {
+      if (question || key.name === "escape") setShowKeys(false)
+      return
+    }
+    if (question) return setShowKeys(true)
     if (page) {
       if (key.name === "escape") return setPage(null)
       if (page.kind === "newBuild" && ["up", "down", "left", "right"].includes(key.name)) {
@@ -61,6 +78,10 @@ export function App({ deck, initialSection = "builds" }: AppProps) {
     }
     const jump = sectionByKey(key.name)
     if (jump) return setSection(jump)
+    if (section === "submit" && key.name === "w") return setPage({ kind: "releaseNotes" })
+    if (section === "updates" && key.name === "p" && deck.pendingPublish) {
+      return setPage({ kind: "publishBlocked", publish: deck.pendingPublish })
+    }
     if (section === "env" && (key.name === "left" || key.name === "right")) {
       const profiles = [...deck.profiles, null]
       const index = profiles.indexOf(envProfile)
@@ -84,6 +105,8 @@ export function App({ deck, initialSection = "builds" }: AppProps) {
   })
 
   const counts = sidebarCounts(deck)
+  const hintBar = showKeys ? keysOverlayHints : view.hints
+  const overlay = showKeys ? <KeysOverlay width={Math.max(6, width - (width < layout.compactBelow ? 2 : 8))} /> : null
   if (width < layout.compactBelow) {
     const running = deck.builds.filter((b) => b.state === "running").length
     return (
@@ -91,20 +114,25 @@ export function App({ deck, initialSection = "builds" }: AppProps) {
         section={section}
         projectLine={`${deck.project.displayPath.split("/").pop()} · ${deck.project.version} (${deck.project.buildNumber})`}
         running={running}
-        hints={[
-          ["1-9", "Section"],
-          ["n", "New"],
-          ["enter", "Logs"],
-          ["r", "Retry"],
-          ["?", "More"],
-        ]}
+        hints={
+          showKeys || section === "submit" || section === "updates"
+            ? hintBar
+            : [
+                ["1-9", "Section"],
+                ["n", "New"],
+                ["enter", "Logs"],
+                ["r", "Retry"],
+                ["?", "More"],
+              ]
+        }
+        overlay={overlay}
       >
         {view.node}
       </CompactShell>
     )
   }
   return (
-    <Shell section={section} counts={counts} hints={view.hints}>
+    <Shell section={section} counts={counts} hints={hintBar} overlay={overlay}>
       {view.node}
     </Shell>
   )
@@ -115,6 +143,8 @@ export function sidebarCounts(deck: Deck): ShellProps["counts"] {
   const counts: ShellProps["counts"] = {}
   const running = deck.builds.filter((b) => b.state === "running").length
   if (running) counts.builds = running
+  const active = activeSubmissionCount(deck.submissions)
+  if (active) counts.submit = active
   if (deck.agents.length) counts.agents = deck.agents.length
   const online = deck.runners.filter((r) => r.online).length
   if (online) counts.runners = online
@@ -137,6 +167,28 @@ function viewFor(section: SectionId, deck: Deck, sel: number, width: number, env
         node: <BuildsScreen deck={deck} selected={sel} cols={width} />,
         hints: buildsHints,
         rows: deck.builds.length,
+      }
+    case "submit":
+      return {
+        node: (
+          <SubmitScreen
+            submissions={deck.submissions}
+            accounts={deck.storeAccounts ?? deck.credentials.filter((c) => c.kind === "store-key")}
+            selected={sel}
+            width={inner}
+            now={deck.now}
+          />
+        ),
+        hints: submitHints,
+        rows: deck.submissions.length,
+      }
+    case "updates":
+      return {
+        node: (
+          <UpdatesScreen channels={deck.channels} updates={deck.updates} selected={sel} width={inner} now={deck.now} />
+        ),
+        hints: updatesHints,
+        rows: deck.channels.length,
       }
     case "runners":
       return {
@@ -182,9 +234,36 @@ function viewFor(section: SectionId, deck: Deck, sel: number, width: number, env
 }
 
 function pageView(page: Page, deck: Deck, width: number): View {
-  const inner = paneInnerWidth(width)
+  const inner = Math.max(0, width < layout.compactBelow ? width - 8 : paneInnerWidth(width))
   if (page.kind === "newBuild") {
     return { node: <NewBuildScreen deck={deck} state={page.state} width={inner} />, hints: newBuildHints, rows: 0 }
+  }
+  if (page.kind === "releaseNotes") {
+    const notes = deck.releaseNotes
+    const commits = notes?.commits ?? []
+    return {
+      node: (
+        <ReleaseNotesScreen
+          version={deck.project.version}
+          since={notes?.since}
+          commits={commits}
+          picked={new Set(commits.filter(pickedByDefault).map((commit) => commit.sha))}
+          selected={0}
+          text={notes?.text ?? ""}
+          language={notes?.language ?? "en-US"}
+          width={inner}
+        />
+      ),
+      hints: releaseNotesHints,
+      rows: 0,
+    }
+  }
+  if (page.kind === "publishBlocked") {
+    return {
+      node: <PublishBlockedScreen publish={page.publish} width={inner} />,
+      hints: publishBlockedHints,
+      rows: 0,
+    }
   }
   const build = deck.builds.find((b) => b.id === page.id)
   if (!build) return { node: null, hints: [["esc", "Back"]], rows: 0 }

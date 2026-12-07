@@ -3,6 +3,8 @@
  * builds a `Deck` snapshot and the screens draw it.
  */
 
+import type { Commit } from "./releasenotes"
+
 export type Os = "ios" | "android"
 export type BuildState = "queued" | "running" | "ok" | "failed" | "canceled"
 export type ActorKind = "human" | "agent" | "ci"
@@ -118,6 +120,8 @@ export interface Submission {
   label: string
   createdAt: number
   by: Actor
+  /** Artifact and store processing details shown below the submission. */
+  detail?: string
 }
 
 export interface Channel {
@@ -140,6 +144,21 @@ export interface Update {
   devices: number
   rolloutPercent: number
   fingerprint: string
+  /** After rollback, the device count is the number still on this update. */
+  rolledBack?: boolean
+}
+
+/** A publish stopped by the native fingerprint check, before the update goes live. */
+export interface BlockedPublish {
+  channel: string
+  runtimeVersion: string
+  baselineBuildNumber: number
+  baselineFingerprint: string
+  currentFingerprint: string
+  steps: BuildStep[]
+  changes: { kind: "added" | "modified" | "removed"; label: string; detail: string }[]
+  nextVersion: string
+  alternate?: Pick<Channel, "name" | "runtimeVersion">
 }
 
 export interface Credential {
@@ -222,8 +241,12 @@ export interface Deck {
   runners: Runner[]
   builds: Build[]
   submissions: Submission[]
+  /** Display metadata for store accounts. Private key material stays in the vault. */
+  storeAccounts?: Credential[]
+  releaseNotes?: { since?: string; commits: Commit[]; text: string; language: string }
   channels: Channel[]
   updates: Update[]
+  pendingPublish?: BlockedPublish
   credentials: Credential[]
   env: EnvVar[]
   profiles: string[]

@@ -8,7 +8,7 @@ const styles = {
   canceled: { glyph: "–", fg: color.faint },
 }
 
-export function Status({ state, label }: { state: keyof typeof styles; label: string }) {
+export function Status({ state, label, glyph: override }: { state: keyof typeof styles; label: string; glyph?: "×" }) {
   const { glyph, fg } = styles[state]
-  return <text fg={fg}>{`${glyph} ${label}`}</text>
+  return <text fg={fg}>{`${override ?? glyph} ${label}`}</text>
 }

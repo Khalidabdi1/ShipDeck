@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { demoDeck } from "../src/core/demo"
-import { parseSubject } from "../src/core/releasenotes"
+import { pickedByDefault } from "../src/core/releasenotes"
 import { App } from "../src/tui/app/App"
 import { Shell } from "../src/tui/app/Shell"
 import {
@@ -25,10 +25,14 @@ import { ConfigScreen, configHints } from "../src/tui/screens/Config"
 import { CredentialsScreen, credentialsHints } from "../src/tui/screens/Credentials"
 import { DevicesScreen, devicesHints } from "../src/tui/screens/Devices"
 import { EnvScreen, envHints } from "../src/tui/screens/Env"
+import { KeysOverlay, keysOverlayHints } from "../src/tui/screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
 import { initialNewBuild } from "../src/tui/screens/newBuildState"
+import { PublishBlockedScreen, publishBlockedHints } from "../src/tui/screens/PublishBlocked"
 import { ReleaseNotesScreen, releaseNotesHints } from "../src/tui/screens/ReleaseNotes"
 import { RunnersScreen, runnersHints } from "../src/tui/screens/Runners"
+import { SubmitScreen, submitHints } from "../src/tui/screens/Submit"
+import { UpdatesScreen, updatesHints } from "../src/tui/screens/Updates"
 import { color } from "../src/tui/theme"
 
 function preview(width: number, height: number, content: ReactNode) {
@@ -229,6 +233,67 @@ export const previews: Record<string, { width: number; height: number; node: () 
       )
     },
   },
+  submit: {
+    width: 112,
+    height: 30,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="submit" counts={designCounts} hints={submitHints}>
+          <SubmitScreen
+            submissions={deck.submissions}
+            accounts={deck.storeAccounts ?? []}
+            selected={0}
+            width={paneInnerWidth(112)}
+            now={deck.now}
+          />
+        </Shell>
+      )
+    },
+  },
+  updates: {
+    width: 112,
+    height: 23,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="updates" counts={designCounts} hints={updatesHints}>
+          <UpdatesScreen
+            channels={deck.channels}
+            updates={deck.updates}
+            selected={0}
+            width={paneInnerWidth(112)}
+            now={deck.now}
+          />
+        </Shell>
+      )
+    },
+  },
+  "publish-blocked": {
+    width: 112,
+    height: 29,
+    node: () => {
+      const { pendingPublish } = demoDeck()
+      if (!pendingPublish) throw new Error("demo deck has no blocked publish")
+      return (
+        <Shell section="updates" counts={{ ...designCounts, devices: 8 }} hints={publishBlockedHints}>
+          <PublishBlockedScreen publish={pendingPublish} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  keys: {
+    width: 112,
+    height: 28,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="builds" counts={designCounts} hints={keysOverlayHints} overlay={<KeysOverlay width={104} />}>
+          <BuildsScreen deck={deck} selected={0} cols={112} />
+        </Shell>
+      )
+    },
+  },
   credentials: {
     width: 112,
     height: 26,
@@ -292,16 +357,9 @@ export const previews: Record<string, { width: number; height: number; node: () 
     width: 112,
     height: 30,
     node: () => {
-      const commits = [
-        "feat: New tide chart on the home screen",
-        "feat: Save favourite harbours offline",
-        "fix: Checkout total no longer rounds down",
-        "fix: Deep links from email open the right booking",
-        "chore: bump react-native-maps to 1.22",
-        "ci: cache pods between runs",
-      ].map((s, i) => parseSubject(`c${i}`, s))
-      const text =
-        "• New tide chart on the home screen\n• Save favourite harbours to use offline\n• Fixed checkout totals and deep links from email"
+      const deck = demoDeck()
+      const notes = deck.releaseNotes
+      if (!notes) throw new Error("demo deck has no release notes")
       return (
         <Shell
           section="submit"
@@ -309,13 +367,13 @@ export const previews: Record<string, { width: number; height: number; node: () 
           hints={releaseNotesHints}
         >
           <ReleaseNotesScreen
-            version="2.4.0"
-            since="v2.3.2"
-            commits={commits}
-            picked={new Set(["c0", "c1", "c2", "c3"])}
+            version={deck.project.version}
+            since={notes.since}
+            commits={notes.commits}
+            picked={new Set(notes.commits.filter(pickedByDefault).map((commit) => commit.sha))}
             selected={0}
-            text={text}
-            language="en-US"
+            text={notes.text}
+            language={notes.language}
             width={paneInnerWidth(112)}
           />
         </Shell>

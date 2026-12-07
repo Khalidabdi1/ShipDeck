@@ -26,8 +26,11 @@ export interface TableProps<Row> {
   /** Column used for the bold accent name on the selected row (Doop: td.name) */
   nameColumn?: number
   gap?: number
+  cursorWidth?: number
   showHeader?: boolean
   groupBy?: (row: Row) => string
+  /** A secondary line aligned under the name column. */
+  rowDetail?: (row: Row) => string | undefined
 }
 
 const CURSOR = 2
@@ -37,10 +40,16 @@ function naturalWidth<Row>(column: Column<Row>, rows: Row[]): number {
   return column.width ?? Math.max(stringWidth(column.header), ...rows.map((row) => stringWidth(column.text(row))))
 }
 
-export function columnWidths<Row>(columns: Column<Row>[], rows: Row[], width: number, gap: number): number[] {
+export function columnWidths<Row>(
+  columns: Column<Row>[],
+  rows: Row[],
+  width: number,
+  gap: number,
+  cursorWidth = CURSOR,
+): number[] {
   const natural = columns.map((c) => naturalWidth(c, rows))
   if (columns.some((c) => c.width !== undefined)) {
-    const available = Math.max(0, width - CURSOR - gap * (columns.length - 1))
+    const available = Math.max(0, width - cursorWidth - gap * (columns.length - 1))
     const preferred = natural.reduce((sum, w) => sum + w, 0)
     const flexible = columns.findLastIndex((c) => c.width === undefined)
     const widths = natural.map((w) => (preferred > available ? Math.floor((w * available) / preferred) : w))
@@ -48,21 +57,28 @@ export function columnWidths<Row>(columns: Column<Row>[], rows: Row[], width: nu
     widths[last] = (widths[last] ?? 0) + available - widths.reduce((sum, w) => sum + w, 0)
     return widths
   }
-  const used = CURSOR + natural.reduce((a, b) => a + b, 0) + gap * (columns.length - 1)
+  const used = cursorWidth + natural.reduce((a, b) => a + b, 0) + gap * (columns.length - 1)
   const spare = Math.max(0, width - used)
   const total = natural.reduce((a, b) => a + b, 0) || 1
   const widths = natural.map((w) => w + Math.floor((spare * w) / total))
   // Rounding leftovers go to the last column so the right edge lines up.
   const last = widths.length - 1
-  if (last >= 0) widths[last] = (widths[last] ?? 0) + (width - CURSOR - widths.reduce((a, b) => a + b, 0) - gap * last)
+  if (last >= 0)
+    widths[last] = (widths[last] ?? 0) + (width - cursorWidth - widths.reduce((a, b) => a + b, 0) - gap * last)
   return widths
 }
 
 /** Drops `optional` columns, last first, until the natural widths fit (Doop frame 15). */
-export function fitColumns<Row>(columns: Column<Row>[], rows: Row[], width: number, gap: number): Column<Row>[] {
+export function fitColumns<Row>(
+  columns: Column<Row>[],
+  rows: Row[],
+  width: number,
+  gap: number,
+  cursorWidth = CURSOR,
+): Column<Row>[] {
   const kept = [...columns]
   const natural = (cols: Column<Row>[]) =>
-    CURSOR + cols.reduce((sum, c) => sum + naturalWidth(c, rows), 0) + gap * (cols.length - 1)
+    cursorWidth + cols.reduce((sum, c) => sum + naturalWidth(c, rows), 0) + gap * (cols.length - 1)
   while (natural(kept) > width) {
     const i = kept.findLastIndex((c) => c.optional)
     if (i < 0) break
@@ -79,18 +95,21 @@ export function Table<Row>({
   width,
   nameColumn,
   gap = 1,
+  cursorWidth = CURSOR,
   showHeader = true,
   groupBy,
+  rowDetail,
 }: TableProps<Row>) {
-  const columns = fitColumns(all, rows, width, gap)
+  const columns = fitColumns(all, rows, width, gap, cursorWidth)
   const nameIndex = nameColumn === undefined ? undefined : columns.indexOf(all[nameColumn] as Column<Row>)
-  const widths = columnWidths(columns, rows, width, gap)
+  const widths = columnWidths(columns, rows, width, gap, cursorWidth)
+  const detailOffset = cursorWidth + widths.slice(0, Math.max(0, nameIndex ?? 0)).reduce((sum, w) => sum + w + gap, 0)
   const truncate = columns.some((c) => c.width !== undefined)
   return (
     <box flexDirection="column">
       {showHeader && (
         <box flexDirection="row" height={1} flexShrink={0}>
-          <box width={CURSOR} flexShrink={0} />
+          <box width={cursorWidth} flexShrink={0} />
           {columns.map((c, i) => (
             <box
               key={c.header || i}
@@ -111,18 +130,19 @@ export function Table<Row>({
         const sel = r === selected
         const previous = rows[r - 1]
         const group = groupBy?.(row)
+        const detail = rowDetail?.(row)
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional
           <Fragment key={r}>
             {group && (previous === undefined || group !== groupBy?.(previous)) && (
-              <box paddingLeft={CURSOR} flexShrink={0}>
+              <box paddingLeft={cursorWidth} flexShrink={0}>
                 <text fg={color.faint} wrapMode="none">
-                  {ellipsize(group, width - CURSOR)}
+                  {ellipsize(group, width - cursorWidth)}
                 </text>
               </box>
             )}
             <box flexDirection="row" height={1} flexShrink={0}>
-              <text width={CURSOR} fg={color.accent} flexShrink={0}>
+              <text width={cursorWidth} fg={color.accent} flexShrink={0}>
                 {sel ? "❯" : " "}
               </text>
               {columns.map((c, i) => {
@@ -152,6 +172,13 @@ export function Table<Row>({
                 )
               })}
             </box>
+            {detail && (
+              <box paddingLeft={detailOffset} flexShrink={0}>
+                <text fg={color.faint} wrapMode="word">
+                  {detail}
+                </text>
+              </box>
+            )}
           </Fragment>
         )
       })}

@@ -12,6 +12,72 @@ import { color } from "../src/tui/theme"
 
 test.each([
   {
+    name: "submit",
+    focused: "Submissions (2 active)",
+    inactive: "Store accounts",
+    selected: "❯ #41 Google Play · internal track ◐ uploading 78% 1m ago",
+    copy: [
+      "Build Destination Status Started",
+      "harbor-2.4.0-118.aab · 38.2 MB · release notes from CHANGELOG.md",
+      "#39 App Store Connect · TestFlight ◐ processing 3h ago",
+      "Harbor.ipa · 61.7 MB · Apple is processing the binary (usually",
+      "10–30 min)",
+      "#37 Google Play · production 20% ✓ rolled out 2d ago",
+      "#35 App Store Connect · review × rejected 4.3 5d ago",
+      "iOS ASC API key · Harbor Tide Ltd ✓ valid key 7F2K…",
+      "AND Play service account · uploader ✓ valid json",
+    ],
+    footer: "↑↓ Move n Submit a build t Track % Rollout enter Details tab Switch ? Keys",
+  },
+  {
+    name: "updates",
+    focused: "Channels (3)",
+    inactive: "production · history",
+    selected: "❯ production 2.4.0 “Fix checkout total roundi… ████╌╌╌╌╌╌╌╌╌╌ 25%",
+    copy: [
+      "Channel Runtime Latest update Rollout",
+      "preview 2.4.0 “New tide chart widget” · …",
+      "staging 2.5.0 “Swap map provider” · 1d",
+      "u_7c1e Fix checkout total rounding · 1,204 devices · 25% · 2h",
+      "u_51a9 Hide promo banner on iPad · 3,870 devices · 100% · 3d",
+      "u_0f42 Copy fixes on onboarding · 412 devices left · 6d",
+    ],
+    footer: "p Publish % Rollout b Roll back m Promote tab Switch ? Keys",
+  },
+  {
+    name: "publish-blocked",
+    focused: "Publish update → production",
+    inactive: "What changed natively · since build 118",
+    copy: [
+      "✓ JS bundle exported · ios 2.1 MB · android 2.2 MB 6s",
+      "✓ Manifest signed with update key 0.2s",
+      "× Native fingerprint matches runtime 2.4.0 blocked",
+      "This update needs a new build, not OTA",
+      "Native code changed since build 118. Phones on 2.4.0 would load JS that",
+      "calls a module they don't have, and crash.",
+      "n New build as 2.5.0 s Publish to staging (2.5.0) ! Force anyway",
+      "fingerprint 9a1c4e… (2.4.0 builds) → e47b20… (this commit)",
+      "+ expo-camera 17.0.2 new native module",
+      "~ react-native-maps 1.20 → 1.22 iOS pod + gradle change",
+      "~ app.json ios.infoPlist NSCameraUsageDescription added",
+    ],
+    footer: "n New build d Full fingerprint diff esc Cancel publish",
+  },
+  {
+    name: "keys",
+    focused: "Keys",
+    copy: [
+      "EVERYWHERE BUILDS & SUBMIT UPDATES & CREDENTIALS",
+      "↑↓ ↔ Move n New build / submission p Publish update",
+      "tab Next pane enter Open log b Roll back",
+      "1–9 Jump to section r Retry m Promote channel",
+      "/ Filter list c Cancel g Generate credential",
+      "esc Back i Install on device r Renew",
+      "q Quit % Rollout percent y Copy as CLI command",
+    ],
+    footer: "? Close esc Close",
+  },
+  {
     name: "credentials",
     focused: "Signing (5)",
     inactive: "Where they live",
@@ -78,7 +144,7 @@ test.each([
 
     expect(title(focused)?.fg.toInts()).toEqual(RGBA.fromHex(color.accent).toInts())
     if (inactive) expect(title(inactive)?.fg.toInts()).toEqual(RGBA.fromHex(color.muted).toInts())
-    expect(normalized.some((row) => row.includes(selected))).toBe(true)
+    if (selected) expect(normalized.some((row) => row.includes(selected))).toBe(true)
     for (const text of copy) expect(normalized.some((row) => row.includes(text))).toBe(true)
     expect(normalized.at(-1)).toBe(footer)
     expect(rows.at(-2)?.trim()).toBe("")
@@ -118,6 +184,85 @@ test("App opens the four sections and switches Env profiles with the arrow keys"
       expect(setup.captureCharFrame()).toContain(`╭─ ${title} `)
     }
     expect(setup.captureCharFrame()).not.toContain("SENTRY_AUTH_TOKEN")
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+})
+
+test("App opens Submit, release notes, Updates and the blocked publish with their shortcuts", async () => {
+  const setup = await testRender(<App deck={demoDeck()} />, { width: 112, height: 32, kittyKeyboard: true })
+
+  try {
+    for (const [key, copy] of [
+      ["2", ["Submissions (2 active)", "❯  #41", "Submit a build"]],
+      ["ARROW_DOWN", ["❯  #39"]],
+      ["w", ["What's new · 2.4.0", "Store text · en-US", "enter Submit with notes"]],
+      ["ESCAPE", ["Submissions (2 active)", "❯  #39"]],
+      ["3", ["Channels (3)", "production · history"]],
+      ["ARROW_DOWN", ["preview · history"]],
+      ["ARROW_UP", ["production · history"]],
+      ["p", ["Publish update → production", "esc Cancel publish"]],
+      ["ESCAPE", ["Channels (3)", "production · history"]],
+    ] as const) {
+      await act(async () => {
+        setup.mockInput.pressKey(key)
+      })
+      await setup.renderOnce()
+      const frame = setup.captureCharFrame()
+      for (const value of copy) expect(frame).toContain(value)
+    }
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+})
+
+test("App opens Keys over a section and a detail page, and restores each when it closes", async () => {
+  const setup = await testRender(<App deck={demoDeck()} />, { width: 112, height: 32, kittyKeyboard: true })
+
+  try {
+    for (const [key, visible, hidden] of [
+      ["?", "╭─ Keys ", "Builds (6)"],
+      ["2", "╭─ Keys ", "Submissions (2 active)"],
+      ["?", "Builds (6)", "╭─ Keys "],
+      ["3", "Channels (3)", "╭─ Keys "],
+      ["p", "Publish update → production", "Channels (3)"],
+      ["?", "╭─ Keys ", "Publish update → production"],
+      ["ESCAPE", "Publish update → production", "╭─ Keys "],
+      ["ESCAPE", "Channels (3)", "Publish update → production"],
+    ] as const) {
+      await act(async () => {
+        setup.mockInput.pressKey(key)
+      })
+      await setup.renderOnce()
+      const frame = setup.captureCharFrame()
+      expect(frame).toContain(visible)
+      expect(frame).not.toContain(hidden)
+    }
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+})
+
+test("App stays on Updates when there is no blocked publish", async () => {
+  const deck = demoDeck()
+  const setup = await testRender(<App deck={{ ...deck, pendingPublish: undefined }} initialSection="updates" />, {
+    width: 112,
+    height: 26,
+  })
+
+  try {
+    await act(async () => {
+      setup.mockInput.pressKey("p")
+    })
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("╭─ Channels (3) ")
+    expect(setup.captureCharFrame()).not.toContain("Publish update → production")
   } finally {
     await act(async () => {
       await setup.dispose()

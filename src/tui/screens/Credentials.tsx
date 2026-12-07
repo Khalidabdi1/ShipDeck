@@ -3,7 +3,7 @@ import { type Column, Pane, Platform, Status, Table } from "../components"
 import { age } from "../format"
 import { color } from "../theme"
 
-const credentialStatus = {
+export const credentialStatus = {
   ok: { state: "ok", label: "valid" },
   expiring: { state: "queued", label: "expiring" },
   expired: { state: "failed", label: "expired" },

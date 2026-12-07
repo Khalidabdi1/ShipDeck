@@ -13,13 +13,14 @@ export interface CompactShellProps {
   running: number
   hints: readonly Hint[]
   children: ReactNode
+  overlay?: ReactNode
 }
 
 /**
  * Doop frame 15: under 100 columns the wordmark becomes a text header, the sidebar becomes
  * numbered tabs, and screens drop their lower-priority columns.
  */
-export function CompactShell({ section, projectLine, running, hints, children }: CompactShellProps) {
+export function CompactShell({ section, projectLine, running, hints, children, overlay }: CompactShellProps) {
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={color.ground} paddingX={1} paddingTop={1}>
       <box flexDirection="row">
@@ -50,7 +51,23 @@ export function CompactShell({ section, projectLine, running, hints, children }:
       <Rule />
       <box height={1} />
       <box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
-        {children}
+        <box flexDirection="column" flexGrow={1} gap={1} opacity={overlay ? 0 : 1}>
+          {children}
+        </box>
+        {overlay && (
+          <box
+            position="absolute"
+            top={0}
+            right={0}
+            bottom={0}
+            left={0}
+            alignItems="center"
+            justifyContent="center"
+            zIndex={1}
+          >
+            {overlay}
+          </box>
+        )}
       </box>
       <box height={1} />
       <KeyHints hints={hints} />

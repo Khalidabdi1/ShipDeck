@@ -1,5 +1,6 @@
 import { color } from "../theme"
 
-export function Platform({ os }: { os: "ios" | "android" }) {
-  return os === "ios" ? <text fg={color.info}>iOS</text> : <text fg={color.ok}>AND</text>
+export function Platform({ os, muted = false }: { os: "ios" | "android"; muted?: boolean }) {
+  const fg = muted ? color.muted : os === "ios" ? color.info : color.ok
+  return <text fg={fg}>{os === "ios" ? "iOS" : "AND"}</text>
 }
