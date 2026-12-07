@@ -13,13 +13,40 @@ export interface ShellProps {
   hints: readonly Hint[]
   children: ReactNode
   overlay?: ReactNode
+  mode?: "deck" | "setup" | "reference"
 }
 
 /**
  * The frame every Doop screen shares: wordmark, rule, sidebar + main column, key hints.
  * Spacing follows the Doop frames: 4-column side padding, one empty row between blocks.
  */
-export function Shell({ section, counts, hints, children, overlay }: ShellProps) {
+export function Shell({ section, counts, hints, children, overlay, mode = "deck" }: ShellProps) {
+  if (mode !== "deck") {
+    return (
+      <box flexDirection="column" width="100%" height="100%" backgroundColor={color.ground} paddingX={4} paddingTop={1}>
+        {mode === "setup" && (
+          <>
+            <Wordmark />
+            <box height={1} flexShrink={0} />
+            <Rule />
+            <box height={1} flexShrink={0} />
+          </>
+        )}
+        <box flexDirection="column" flexGrow={1} flexShrink={1}>
+          {children}
+        </box>
+        {hints.length > 0 && (
+          <>
+            <box height={1} flexShrink={0} />
+            <box alignItems="center" flexDirection="column" width="100%" flexShrink={0}>
+              <KeyHints hints={hints} />
+            </box>
+            <box height={1} flexShrink={0} />
+          </>
+        )}
+      </box>
+    )
+  }
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={color.ground} paddingX={4} paddingTop={1}>
       <Wordmark />

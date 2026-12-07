@@ -10,11 +10,13 @@ export function Notice({
   title,
   body,
   actions,
+  actionGap = 0,
 }: {
   tone: keyof typeof toneColors
   title: string
   body: string
   actions?: readonly KeyHintPair[]
+  actionGap?: number
 }) {
   const fg = toneColors[tone]
 
@@ -26,7 +28,12 @@ export function Notice({
       <text fg={color.muted} wrapMode="word">
         {body}
       </text>
-      {actions && actions.length > 0 && <KeyHints hints={actions} />}
+      {actions && actions.length > 0 && (
+        <>
+          {actionGap > 0 && <box height={actionGap} flexShrink={0} />}
+          <KeyHints hints={actions} />
+        </>
+      )}
     </box>
   )
 }

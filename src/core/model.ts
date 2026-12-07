@@ -101,6 +101,8 @@ export interface Build {
   artifact?: string
   cache?: { hits: number; total: number; savedMs: number }
   triage?: BuildTriage
+  /** Display-only provenance. The signing label contains no key material. */
+  provenance?: { cleanTree?: boolean; signingLabel?: string; uploadedBy?: Actor }
 }
 
 export interface LogLine {
@@ -238,6 +240,9 @@ export interface AgentSession {
 
 export interface Deck {
   project: Project
+  /** Demo approvals only affect the current UI session. */
+  demo?: boolean
+  setup?: { appConfigFile?: string; easProfileCount?: number; androidSdk?: string }
   runners: Runner[]
   builds: Build[]
   submissions: Submission[]

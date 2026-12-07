@@ -31,11 +31,15 @@ function isFile(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
 }
 
+export function projectConfigFile(root: string): string | undefined {
+  return appFiles.find((name) => isFile(join(root, name)))
+}
+
 /** Find the nearest ancestor with a package.json and an Expo app configuration file. */
 export function findProjectRoot(cwd: string): string | undefined {
   let dir = resolve(cwd)
   while (true) {
-    if (isFile(join(dir, "package.json")) && appFiles.some((name) => isFile(join(dir, name)))) return dir
+    if (isFile(join(dir, "package.json")) && projectConfigFile(dir)) return dir
     const parent = dirname(dir)
     if (parent === dir) return undefined
     dir = parent
@@ -80,10 +84,11 @@ export function projectFromConfig(root: string, appConfig: unknown, pkgJson: unk
 }
 
 async function readExpoConfig(root: string): Promise<unknown> {
-  // Prefer the project's own Expo CLI; users of the compiled binary may not have Bun.
+  // Only the project's own Expo CLI: without node_modules, `npx expo` would download it first and
+  // the deck would sit blank. readProject falls back to app.json in that case.
   const local = join(root, "node_modules", ".bin", process.platform === "win32" ? "expo.cmd" : "expo")
-  const command = existsSync(local) ? [local] : ["npx", "--yes", "expo"]
-  const child = Bun.spawn([...command, "config", "--json", "--type", "public"], {
+  if (!existsSync(local)) throw new Error("The project's Expo CLI isn't installed (no node_modules/.bin/expo)")
+  const child = Bun.spawn([local, "config", "--json", "--type", "public"], {
     cwd: root,
     stdout: "pipe",
     stderr: "ignore",

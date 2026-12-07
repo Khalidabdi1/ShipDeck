@@ -1,9 +1,12 @@
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 
 const profileSchema = z.object({
   extends: z.string().optional(),
   distribution: z.enum(["store", "internal", "simulator"]).optional(),
+  /** Build a development client (expo-dev-client) instead of the release app. */
+  devClient: z.boolean().optional(),
   channel: z.string().optional(),
   runner: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
@@ -101,9 +104,9 @@ export async function readConfig(root: string): Promise<ShipdeckConfig> {
 }
 
 /** Validate and write shipdeck.json with two-space indentation and a final newline. */
-export async function writeConfig(root: string, cfg: ShipdeckConfig): Promise<void> {
+export async function writeConfig(root: string, cfg: ShipdeckConfig, { exclusive = false } = {}): Promise<void> {
   const config = ShipdeckConfigSchema.parse(cfg)
-  await Bun.write(join(root, "shipdeck.json"), `${JSON.stringify(config, null, 2)}\n`)
+  await writeFile(join(root, "shipdeck.json"), `${JSON.stringify(config, null, 2)}\n`, { flag: exclusive ? "wx" : "w" })
 }
 
 /** Return starter profiles for development, preview, and production. */

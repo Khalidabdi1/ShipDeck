@@ -38,6 +38,7 @@ test("converts build profiles and production submission settings and reports uns
       development: {
         extends: "base",
         distribution: "internal",
+        devClient: true,
         channel: "dev",
         ios: { simulator: true },
         android: { buildType: "apk" },

@@ -74,6 +74,7 @@ export function easToShipdeck(eas: unknown): { config: ShipdeckConfig; notes: st
         }
         profile.distribution = "internal"
       }
+      const devClient = developmentClient ? { devClient: true } : {}
 
       const ios = object(build.ios, `${path}.ios`)
       const android = object(build.android, `${path}.android`)
@@ -91,6 +92,7 @@ export function easToShipdeck(eas: unknown): { config: ShipdeckConfig; notes: st
           name,
           {
             ...profile,
+            ...devClient,
             ...(iosOptions?.simulator !== undefined && { ios: iosOptions }),
             ...(androidOptions?.buildType !== undefined && { android: { buildType: androidOptions.buildType } }),
           },

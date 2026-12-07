@@ -2,6 +2,7 @@ import type { Channel, Update } from "../../core/model"
 import { type Column, Pane, Progress, Table } from "../components"
 import { age } from "../format"
 import { color } from "../theme"
+import { NoChannelsNotice } from "./ProblemStates"
 
 const deviceCount = new Intl.NumberFormat("en-US")
 
@@ -52,15 +53,19 @@ export function UpdatesScreen({
   return (
     <>
       <Pane title={`Channels (${channels.length})`} focused>
-        <Table
-          columns={columns}
-          rows={channels}
-          selected={selected}
-          width={width}
-          nameColumn={0}
-          cursorWidth={3}
-          gap={2}
-        />
+        {channels.length === 0 ? (
+          <NoChannelsNotice />
+        ) : (
+          <Table
+            columns={columns}
+            rows={channels}
+            selected={selected}
+            width={width}
+            nameColumn={0}
+            cursorWidth={3}
+            gap={2}
+          />
+        )}
       </Pane>
       {channel && (
         <Pane title={`${channel.name} · history`}>

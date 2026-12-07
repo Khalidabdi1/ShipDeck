@@ -3,6 +3,7 @@ import type { Build, Deck } from "../../core/model"
 import { Actor, type Column, Pane, Platform, Status, Table } from "../components"
 import { age, buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
 import { color, layout } from "../theme"
+import { NoBuildsNotice, noBuildsBody } from "./ProblemStates"
 
 const dot = <span fg={color.faint}>{" · "}</span>
 
@@ -33,13 +34,17 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
   ]
   const table = (
     <Pane title={`Builds (${deck.builds.length})`} focused>
-      <Table
-        columns={compact ? columns.filter((c) => !c.optional) : columns}
-        rows={deck.builds}
-        selected={selected}
-        width={compact ? cols - 2 - 2 - 4 : paneInnerWidth(cols)}
-        nameColumn={2}
-      />
+      {deck.builds.length === 0 ? (
+        <NoBuildsNotice body={noBuildsBody(deck.runners)} />
+      ) : (
+        <Table
+          columns={compact ? columns.filter((c) => !c.optional) : columns}
+          rows={deck.builds}
+          selected={selected}
+          width={compact ? cols - 2 - 2 - 4 : paneInnerWidth(cols)}
+          nameColumn={2}
+        />
+      )}
     </Pane>
   )
   if (compact) return table

@@ -129,6 +129,87 @@ test.each([
     ],
     footer: "←→ Profile a Add enter Edit v Reveal 10s p Pull .env x Delete ? Keys",
   },
+  {
+    name: "agents",
+    focused: "Agents (3)",
+    inactive: "claude-code · what it may do",
+    selected: "❯ ◆ claude-code MCP · Maya's Mac built #42 iOS productio… ◐ working",
+    copy: [
+      "Agent Connected via Last action State",
+      "◆ codex MCP · linux-01 built #40 Android previ… … idle",
+      "◇ github-ci token · Actions submitted #37 to Play ·… … idle",
+      "✓ Read builds, logs, devices always ✓ Start and retry builds always",
+      "✓ Publish to preview / staging always … Submit to the stores asks you",
+      "… Publish to production asks you × Read or export credentials never",
+      "claude-code wants to submit #42 to TestFlight",
+      "Reason it gave: “Deep-link crash is fixed in a91f3c2; send 2.4.0 (118) to",
+      "testers.”",
+      "y Approve n Deny enter See its session",
+    ],
+    footer: "a Add agent e Edit permissions p Pause x Revoke token ? Keys",
+  },
+  {
+    name: "agent-session",
+    focused: "claude-code · session 7f3a",
+    inactive: "Build #42 · provenance",
+    copy: [
+      "Started 14:01 by @ maya · task: “fix the deep-link crash and get it to",
+      "14:01 ✓ logs Read crash report from build #41 (Android) and #39 …",
+      "14:03 ✓ git Committed a91f3c2 “Fix deep-link crash on cold star…",
+      "14:04 ✓ fingerprint Native code unchanged → build needed only for the i…",
+      "14:04 ◐ build Started #42 iOS production on local · 62%",
+      "14:05 ? submit Asked to send #42 to TestFlight · waiting for you",
+      "started by ◆ claude-code for @ maya · session 7f3a",
+      "source a91f3c2 on main · clean tree",
+      "built on local · Xcode 26.1 · cache 3/4 hit",
+      "signed with Distribution cert 8KQ2… (agent never sees the key)",
+      "uploaded by not yet: waiting for approval",
+    ],
+    footer: "y Approve submit n Deny p Pause agent t Full transcript esc Back",
+  },
+  {
+    name: "first-run",
+    focused: "Next",
+    inactive: "Setting up harbor-app",
+    selected: "❯ ◉ Yes, import writes shipdeck.json, eas.json untouched",
+    copy: [
+      "No shipdeck.json yet. Here's what's already in this folder:",
+      "✓ Expo app · Harbor · SDK 54 app.json",
+      "✓ 3 build profiles found eas.json",
+      "✓ Xcode 26.1 · this Mac can build iOS local",
+      "… Android SDK not found add a runner later",
+      "Import profiles from eas.json?",
+      "○ Start fresh one production profile",
+      "○ Skip just look around",
+    ],
+    footer: "↑↓ Choose enter Continue q Quit",
+  },
+  {
+    name: "problems",
+    focused: undefined,
+    inactive: "Runners · local",
+    copy: [
+      "EVERY PROBLEM NAMES WHAT HAPPENED AND GIVES A KEY TO FIX IT",
+      "╭─ Builds",
+      "╭─ Runners ",
+      "╭─ Submit",
+      "╭─ Updates",
+      "╭─ Anywhere",
+      "No builds yet",
+      "No runner online for Android",
+      "App Store key expired",
+      "Android SDK not found",
+      "No channels yet",
+      "You're offline",
+      "n First build a Add runner",
+      "r Retry ssh l Run locally",
+      "u Upload new key o Open ASC",
+      "i Install (2.1 GB) a Use remote",
+      "s Set up updates",
+      "q Show queue",
+    ],
+    footer: undefined,
+  },
 ])("$name renders its Doop frame inside Shell", async ({ name, focused, inactive, selected, copy, footer }) => {
   const preview = previews[name]
   if (!preview) throw new Error(`Missing preview: ${name}`)
@@ -142,12 +223,16 @@ test.each([
     const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
     const title = (name: string) => spans.find((span) => span.text === ` ${name} `)
 
-    expect(title(focused)?.fg.toInts()).toEqual(RGBA.fromHex(color.accent).toInts())
+    if (focused) expect(title(focused)?.fg.toInts()).toEqual(RGBA.fromHex(color.accent).toInts())
     if (inactive) expect(title(inactive)?.fg.toInts()).toEqual(RGBA.fromHex(color.muted).toInts())
     if (selected) expect(normalized.some((row) => row.includes(selected))).toBe(true)
     for (const text of copy) expect(normalized.some((row) => row.includes(text))).toBe(true)
-    expect(normalized.at(-1)).toBe(footer)
-    expect(rows.at(-2)?.trim()).toBe("")
+    if (footer) {
+      expect(normalized.at(-1)).toBe(footer)
+      expect(rows.at(-2)?.trim()).toBe("")
+    } else {
+      expect(normalized.at(-1)).toMatch(/^╰─+/)
+    }
 
     if (name === "env") {
       expect(spans.find((span) => span.text === "production")?.attributes).toBe(
@@ -263,6 +348,81 @@ test("App stays on Updates when there is no blocked publish", async () => {
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain("╭─ Channels (3) ")
     expect(setup.captureCharFrame()).not.toContain("Publish update → production")
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+})
+
+test.each([
+  ["y", "approved"],
+  ["n", "denied"],
+] as const)("App records %s as %s only for the selected demo agent", async (key, decision) => {
+  const deck = demoDeck()
+  const setup = await testRender(<App deck={deck} />, { width: 112, height: 31, kittyKeyboard: true })
+
+  try {
+    for (const [input, visible, hidden] of [
+      ["7", "claude-code wants to submit #42 to TestFlight", "Builds (6)"],
+      ["RETURN", "claude-code · session 7f3a", "what it may do"],
+      ["ESCAPE", "claude-code wants to submit #42 to TestFlight", "Build #42 · provenance"],
+      ["ARROW_DOWN", "codex · what it may do", "wants to submit"],
+      [key, "codex · what it may do", "wants to submit"],
+      ["RETURN", "No session recorded.", "claude-code · session 7f3a"],
+      ["ESCAPE", "codex · what it may do", "No session recorded."],
+      ["ARROW_UP", "claude-code wants to submit #42 to TestFlight", "codex · what it may do"],
+      [key, "claude-code · what it may do", "wants to submit"],
+      ["RETURN", `Asked to send #42 to TestFlight · ${decision}`, "waiting for you"],
+      ["ESCAPE", "claude-code · what it may do", "wants to submit"],
+    ] as const) {
+      await act(async () => {
+        setup.mockInput.pressKey(input)
+      })
+      await setup.renderOnce()
+      const frame = setup.captureCharFrame()
+      expect(frame).toContain(visible)
+      expect(frame).not.toContain(hidden)
+    }
+    expect(deck.approvals).toHaveLength(1)
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+})
+
+test("App shows First Run instead of the deck and runs the selected setup choice", async () => {
+  const deck = demoDeck()
+  const choices: string[] = []
+  const setup = await testRender(
+    <App
+      deck={deck}
+      firstRun
+      onFirstRunContinue={async (choice) => {
+        choices.push(choice)
+        return deck
+      }}
+    />,
+    { width: 112, height: 28, kittyKeyboard: true },
+  )
+
+  try {
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Setting up harbor-app")
+    expect(setup.captureCharFrame()).not.toContain("Builds (6)")
+    await act(async () => {
+      setup.mockInput.pressKey("ARROW_DOWN")
+    })
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("❯  ◉ Start fresh")
+    await act(async () => {
+      setup.mockInput.pressEnter()
+    })
+    await setup.renderOnce()
+    expect(choices).toEqual(["fresh"])
+    expect(setup.captureCharFrame()).toContain("Builds (6)")
+    expect(setup.captureCharFrame()).not.toContain("Setting up harbor-app")
   } finally {
     await act(async () => {
       await setup.dispose()

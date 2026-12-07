@@ -167,6 +167,13 @@ export async function loadDeck({
     credentials: [],
     env: profileEnv(config, profiles),
     profiles,
+    // The New build picker labels each profile ("store", "internal · dev client").
+    profileInfo: Object.fromEntries(
+      profiles.map((name) => {
+        const p = resolveProfile(config, name)
+        return [name, { distribution: p.distribution ?? "store", ...(p.devClient && { devClient: true }) }]
+      }),
+    ),
     devices: [],
     agents: store.listAgents(),
     approvals: store.listApprovals(),

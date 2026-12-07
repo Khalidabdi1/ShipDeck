@@ -18,6 +18,8 @@ import {
   Wordmark,
 } from "../src/tui/components"
 import { paneInnerWidth } from "../src/tui/format"
+import { AgentSessionScreen, agentSessionHints } from "../src/tui/screens/AgentSession"
+import { AgentsScreen, agentsHints } from "../src/tui/screens/Agents"
 import { BuildFailedScreen, buildFailedHints, lastGoodBuild } from "../src/tui/screens/BuildFailed"
 import { BuildLogScreen, buildLogHints } from "../src/tui/screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
@@ -25,9 +27,11 @@ import { ConfigScreen, configHints } from "../src/tui/screens/Config"
 import { CredentialsScreen, credentialsHints } from "../src/tui/screens/Credentials"
 import { DevicesScreen, devicesHints } from "../src/tui/screens/Devices"
 import { EnvScreen, envHints } from "../src/tui/screens/Env"
+import { FirstRunScreen, firstRunHints } from "../src/tui/screens/FirstRun"
 import { KeysOverlay, keysOverlayHints } from "../src/tui/screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
 import { initialNewBuild } from "../src/tui/screens/newBuildState"
+import { ProblemStatesScreen, problemStatesHints } from "../src/tui/screens/ProblemStates"
 import { PublishBlockedScreen, publishBlockedHints } from "../src/tui/screens/PublishBlocked"
 import { ReleaseNotesScreen, releaseNotesHints } from "../src/tui/screens/ReleaseNotes"
 import { RunnersScreen, runnersHints } from "../src/tui/screens/Runners"
@@ -211,6 +215,71 @@ export const previews: Record<string, { width: number; height: number; node: () 
           hints={buildFailedHints(lastGoodBuild(build, deck.builds))}
         >
           <BuildFailedScreen build={build} log={deck.logs[40] ?? []} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  agents: {
+    width: 112,
+    height: 29,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="agents" counts={{ ...designCounts, devices: 8 }} hints={agentsHints}>
+          <AgentsScreen agents={deck.agents} approvals={deck.approvals} selected={0} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  "agent-session": {
+    width: 112,
+    height: 29,
+    node: () => {
+      const deck = demoDeck()
+      const agent = deck.agents[0]
+      const session = deck.sessions[0]
+      const build = deck.builds.find((entry) => entry.sessionId === session?.id)
+      const runner = deck.runners.find((entry) => entry.id === build?.runner)
+      if (!agent || !session || !build) throw new Error("demo deck has no agent session")
+      return (
+        <Shell section="agents" counts={{ ...designCounts, devices: 8 }} hints={agentSessionHints}>
+          <AgentSessionScreen
+            agent={agent}
+            session={session}
+            build={build}
+            runner={runner}
+            approval={deck.approvals[0]}
+            width={paneInnerWidth(112)}
+          />
+        </Shell>
+      )
+    },
+  },
+  "first-run": {
+    width: 112,
+    height: 26,
+    node: () => (
+      <Shell mode="setup" section="builds" counts={{}} hints={firstRunHints}>
+        <FirstRunScreen deck={demoDeck()} selected={0} width={104} />
+      </Shell>
+    ),
+  },
+  problems: {
+    width: 112,
+    height: 27,
+    node: () => {
+      const deck = demoDeck()
+      const runner = deck.runners.find((entry) => entry.kind === "ssh")
+      const key = deck.storeAccounts?.find((entry) => entry.os === "ios")
+      return (
+        <Shell mode="reference" section="builds" counts={{}} hints={problemStatesHints}>
+          <ProblemStatesScreen
+            width={104}
+            runner={runner?.id ?? "linux-01"}
+            elapsed="4m"
+            buildId={43}
+            keyLabel={key?.detail.replace(/^key /, "") ?? "7F2K…"}
+          />
         </Shell>
       )
     },
