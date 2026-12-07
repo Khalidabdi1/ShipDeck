@@ -2,6 +2,7 @@
 // with the Doop frame. Usage: bun scripts/preview.tsx <name> [width] [height]
 import { mkdirSync, writeFileSync } from "node:fs"
 import { testRender } from "@opentui/react/test-utils"
+import { act } from "react"
 import { frameToSvg } from "../test/support/svg"
 import { previews } from "./previews"
 
@@ -20,4 +21,6 @@ const file = `${dir}/${name}.svg`
 writeFileSync(file, frameToSvg(setup.captureSpans()))
 console.log(setup.captureCharFrame())
 console.log(file)
-setup.renderer.destroy()
+await act(async () => {
+  await setup.dispose()
+})

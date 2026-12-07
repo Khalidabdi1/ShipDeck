@@ -157,6 +157,7 @@ export interface EnvVar {
   /** Per profile: value, or null when unset in that profile */
   values: Record<string, string | null>
   secret: boolean
+  used?: "build" | "build+ota"
 }
 
 export interface Device {
@@ -168,6 +169,9 @@ export interface Device {
   owner: string
   registered: boolean
   inProfile: boolean
+  connection?: "usb" | "adb wi-fi" | "booted"
+  osVersion?: string
+  installedBuild?: string
 }
 
 export type Permission = "always" | "ask" | "never"
@@ -226,6 +230,8 @@ export interface Deck {
   /** What each profile builds, for picker hints */
   profileInfo?: Record<string, { distribution: "store" | "internal" | "simulator"; devClient?: boolean }>
   devices: Device[]
+  /** Inventory totals when the device list is a partial snapshot. */
+  deviceInventory?: { total: number; registered: number; limit: number }
   agents: Agent[]
   approvals: Approval[]
   sessions: AgentSession[]
@@ -241,4 +247,5 @@ export interface ConfigEntry {
   value: string
   source: "shipdeck.json" | "eas.json" | "app.json" | "default" | "env"
   note?: string
+  scope?: "machine"
 }

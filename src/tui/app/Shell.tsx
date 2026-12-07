@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { KeyHints, NavItem, Rule, Wordmark } from "../components"
+import type { NavCount } from "../components/NavItem"
 import { color, layout } from "../theme"
 import { SECTIONS, type SectionId } from "./sections"
 
@@ -8,7 +9,7 @@ export type Hint = readonly [key: string, label: string]
 export interface ShellProps {
   section: SectionId
   /** Counts shown after a section label, e.g. { builds: 1 } renders "Builds (1)" */
-  counts: Partial<Record<SectionId, number>>
+  counts: Partial<Record<SectionId, NavCount>>
   hints: readonly Hint[]
   children: ReactNode
 }

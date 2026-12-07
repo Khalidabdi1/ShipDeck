@@ -1,6 +1,8 @@
 import { color } from "../theme"
 
-export function NavItem({ label, count, active = false }: { label: string; count?: number; active?: boolean }) {
+export type NavCount = number | "!"
+
+export function NavItem({ label, count, active = false }: { label: string; count?: NavCount; active?: boolean }) {
   return (
     <text>
       <span fg={color.muted}>{active ? "▌ " : "  "}</span>

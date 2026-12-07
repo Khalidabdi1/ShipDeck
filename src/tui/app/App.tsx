@@ -119,7 +119,10 @@ export function sidebarCounts(deck: Deck): ShellProps["counts"] {
   const online = deck.runners.filter((r) => r.online).length
   if (online) counts.runners = online
   if (deck.credentials.some((credential) => credential.state !== "ok")) counts.credentials = "!"
-  const env = deck.env.reduce((sum, entry) => sum + Object.values(entry.values).filter((value) => value !== null).length, 0)
+  const env = deck.env.reduce(
+    (sum, entry) => sum + Object.values(entry.values).filter((value) => value !== null).length,
+    0,
+  )
   if (env) counts.env = env
   const devices = deck.deviceInventory?.total ?? deck.devices.length
   if (devices) counts.devices = devices

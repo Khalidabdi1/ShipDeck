@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { demoDeck } from "../src/core/demo"
+import { parseSubject } from "../src/core/releasenotes"
 import { App } from "../src/tui/app/App"
 import { Shell } from "../src/tui/app/Shell"
 import {
@@ -20,8 +21,13 @@ import { paneInnerWidth } from "../src/tui/format"
 import { BuildFailedScreen, buildFailedHints, lastGoodBuild } from "../src/tui/screens/BuildFailed"
 import { BuildLogScreen, buildLogHints } from "../src/tui/screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
+import { ConfigScreen, configHints } from "../src/tui/screens/Config"
+import { CredentialsScreen, credentialsHints } from "../src/tui/screens/Credentials"
+import { DevicesScreen, devicesHints } from "../src/tui/screens/Devices"
+import { EnvScreen, envHints } from "../src/tui/screens/Env"
 import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
 import { initialNewBuild } from "../src/tui/screens/newBuildState"
+import { ReleaseNotesScreen, releaseNotesHints } from "../src/tui/screens/ReleaseNotes"
 import { RunnersScreen, runnersHints } from "../src/tui/screens/Runners"
 import { color } from "../src/tui/theme"
 
@@ -36,6 +42,8 @@ function preview(width: number, height: number, content: ReactNode) {
     ),
   }
 }
+
+const designCounts = { builds: 1, submit: 2, agents: 3, runners: 2 }
 
 export const previews: Record<string, { width: number; height: number; node: () => ReactNode }> = {
   wordmark: {
@@ -163,7 +171,8 @@ export const previews: Record<string, { width: number; height: number; node: () 
     height: 28,
     node: () => {
       const deck = demoDeck()
-      const build = deck.builds[0]!
+      const build = deck.builds[0]
+      if (!build) throw new Error("demo deck has no builds")
       return (
         <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={buildLogHints}>
           <BuildLogScreen build={build} log={deck.logs[42] ?? []} now={deck.now} width={paneInnerWidth(112)} />
@@ -189,7 +198,8 @@ export const previews: Record<string, { width: number; height: number; node: () 
     height: 30,
     node: () => {
       const deck = demoDeck()
-      const build = deck.builds.find((b) => b.id === 40)!
+      const build = deck.builds.find((b) => b.id === 40)
+      if (!build) throw new Error("demo deck has no build #40")
       return (
         <Shell
           section="builds"
@@ -214,6 +224,99 @@ export const previews: Record<string, { width: number; height: number; node: () 
             selected={0}
             width={paneInnerWidth(112)}
             now={deck.now}
+          />
+        </Shell>
+      )
+    },
+  },
+  credentials: {
+    width: 112,
+    height: 26,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="credentials" counts={{ ...designCounts, credentials: "!" }} hints={credentialsHints}>
+          <CredentialsScreen credentials={deck.credentials} selected={0} width={paneInnerWidth(112)} now={deck.now} />
+        </Shell>
+      )
+    },
+  },
+  devices: {
+    width: 112,
+    height: 22,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="devices" counts={{ ...designCounts, devices: 8 }} hints={devicesHints}>
+          <DevicesScreen
+            devices={deck.devices}
+            inventory={deck.deviceInventory}
+            selected={0}
+            width={paneInnerWidth(112)}
+          />
+        </Shell>
+      )
+    },
+  },
+  config: {
+    width: 112,
+    height: 31,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="config" counts={{ ...designCounts, devices: 8 }} hints={configHints}>
+          <ConfigScreen config={deck.config} selected={1} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  env: {
+    width: 112,
+    height: 26,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="env" counts={{ ...designCounts, env: 9, devices: 8 }} hints={envHints}>
+          <EnvScreen
+            env={deck.env}
+            profiles={deck.profiles}
+            profile="production"
+            selected={0}
+            width={paneInnerWidth(112)}
+          />
+        </Shell>
+      )
+    },
+  },
+  releasenotes: {
+    width: 112,
+    height: 30,
+    node: () => {
+      const commits = [
+        "feat: New tide chart on the home screen",
+        "feat: Save favourite harbours offline",
+        "fix: Checkout total no longer rounds down",
+        "fix: Deep links from email open the right booking",
+        "chore: bump react-native-maps to 1.22",
+        "ci: cache pods between runs",
+      ].map((s, i) => parseSubject(`c${i}`, s))
+      const text =
+        "• New tide chart on the home screen\n• Save favourite harbours to use offline\n• Fixed checkout totals and deep links from email"
+      return (
+        <Shell
+          section="submit"
+          counts={{ builds: 1, submit: 2, devices: 8, agents: 3, runners: 2 }}
+          hints={releaseNotesHints}
+        >
+          <ReleaseNotesScreen
+            version="2.4.0"
+            since="v2.3.2"
+            commits={commits}
+            picked={new Set(["c0", "c1", "c2", "c3"])}
+            selected={0}
+            text={text}
+            language="en-US"
+            width={paneInnerWidth(112)}
           />
         </Shell>
       )

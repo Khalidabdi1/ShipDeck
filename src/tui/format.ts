@@ -1,5 +1,22 @@
+import { stringWidth } from "bun"
 import type { Build } from "../core/model"
 import { layout } from "./theme"
+
+const graphemes = new Intl.Segmenter()
+
+/** Keep the start of a label and reserve the last cell for a Doop ellipsis. */
+export function ellipsize(text: string, width: number): string {
+  if (width < 1) return ""
+  if (stringWidth(text) <= width) return text
+  let visible = ""
+  let remaining = width - 1
+  for (const { segment } of graphemes.segment(text)) {
+    remaining -= stringWidth(segment)
+    if (remaining < 0) break
+    visible += segment
+  }
+  return `${visible}…`
+}
 
 /** Relative age the way the Doop frames write it: 4m, 1h, 2d. */
 export function age(at: number, now: number): string {
