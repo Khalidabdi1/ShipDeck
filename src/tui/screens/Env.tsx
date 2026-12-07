@@ -12,9 +12,9 @@ export function envRows(env: EnvVar[], profile: string | null): EnvVar[] {
   )
 }
 
-function envValue(entry: EnvVar, profile: string | null): string {
+function envValue(entry: EnvVar, profile: string | null, revealed: boolean): string {
   const mask = (value: string) => {
-    if (!entry.secret) return value
+    if (revealed || !entry.secret) return value
     return value.length > 4 ? `••••••••••••${value.slice(-4)}` : "••••••••••••"
   }
 
@@ -34,12 +34,14 @@ export function EnvScreen({
   profiles,
   profile,
   selected,
+  revealed,
   width,
 }: {
   env: EnvVar[]
   profiles: string[]
   profile: string | null
   selected: number
+  revealed?: string
   width: number
 }) {
   const columns: Column<EnvVar>[] = [
@@ -47,10 +49,10 @@ export function EnvScreen({
     {
       header: "Value",
       width: 24,
-      text: (entry) => envValue(entry, profile),
+      text: (entry) => envValue(entry, profile, revealed === entry.name),
       render: (entry, _, width) => (
         <text fg={entry.secret ? color.faint : color.ink} wrapMode="none">
-          {ellipsize(envValue(entry, profile), width)}
+          {ellipsize(envValue(entry, profile, revealed === entry.name), width)}
         </text>
       ),
     },

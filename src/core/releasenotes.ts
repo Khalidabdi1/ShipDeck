@@ -53,7 +53,14 @@ export const storeLength = (text: string) => [...text].length
 export type GitRunner = (args: string[], cwd: string) => Promise<string>
 
 const runGit: GitRunner = async (args, cwd) => {
-  const child = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" })
+  const child = Bun.spawn(["git", ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    stdin: "ignore",
+    timeout: 3_000,
+    killSignal: "SIGKILL",
+  })
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),

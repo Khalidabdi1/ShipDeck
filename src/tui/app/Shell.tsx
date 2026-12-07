@@ -6,11 +6,27 @@ import { SECTIONS, type SectionId } from "./sections"
 
 export type Hint = readonly [key: string, label: string]
 
+export interface Flash {
+  tone: "ok" | "info" | "warn" | "err"
+  text: string
+}
+
+export function Footer({ hints, flash }: { hints: readonly Hint[]; flash?: Flash }) {
+  return flash ? (
+    <text fg={color[flash.tone]} height={1} flexShrink={0} wrapMode="none" truncate>
+      {flash.text}
+    </text>
+  ) : (
+    <KeyHints hints={hints} />
+  )
+}
+
 export interface ShellProps {
   section: SectionId
   /** Counts shown after a section label, e.g. { builds: 1 } renders "Builds (1)" */
   counts: Partial<Record<SectionId, NavCount>>
   hints: readonly Hint[]
+  flash?: Flash
   children: ReactNode
   overlay?: ReactNode
   mode?: "deck" | "setup" | "reference"
@@ -26,6 +42,7 @@ export function Shell({
   section,
   counts,
   hints,
+  flash,
   children,
   overlay,
   mode = "deck",
@@ -45,11 +62,11 @@ export function Shell({
         <box flexDirection="column" flexGrow={1} flexShrink={1}>
           {children}
         </box>
-        {hints.length > 0 && (
+        {(flash || hints.length > 0) && (
           <>
             <box height={1} flexShrink={0} />
             <box alignItems="center" flexDirection="column" width="100%" flexShrink={0}>
-              <KeyHints hints={hints} />
+              <Footer hints={hints} flash={flash} />
             </box>
             <box height={1} flexShrink={0} />
           </>
@@ -96,7 +113,7 @@ export function Shell({
         )}
       </box>
       <box height={1} />
-      <KeyHints hints={hints} />
+      <Footer hints={hints} flash={flash} />
       <box height={1} />
     </box>
   )

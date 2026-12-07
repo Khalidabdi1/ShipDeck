@@ -21,8 +21,21 @@ function NumberedLine({ line, hit, width }: { line: LogLine; hit: boolean; width
 }
 
 /** Doop frame 12 · Build failed — error triage. */
-export function BuildFailedScreen({ build, log, width }: { build: Build; log: LogLine[]; width: number }) {
+export function BuildFailedScreen({
+  build,
+  log,
+  width,
+  highlighted,
+}: {
+  build: Build
+  log: LogLine[]
+  width: number
+  highlighted?: number
+}) {
   const t = build.triage
+  const lineNumber = highlighted === undefined ? t?.logLine : log[highlighted]?.n
+  const start = highlighted === undefined ? 0 : Math.max(0, highlighted - 2)
+  const displayed = highlighted === undefined ? log : log.slice(start, highlighted + 3)
   const took = build.finishedAt ? duration(build.finishedAt - build.createdAt) : ""
   const actions = [
     ...(t?.autoFix ? [["f", t.autoFix.label] as const] : []),
@@ -57,10 +70,19 @@ export function BuildFailedScreen({ build, log, width }: { build: Build; log: Lo
           <Notice tone="error" title="Build failed" body="No known cause matched this log. Open the full log with l." />
         )}
       </Pane>
-      <Pane title={t?.logLine ? `Log · line ${fmt(t.logLine)} of ${fmt(t.logTotal ?? log.length)}` : "Log"} grow>
+      <Pane title={lineNumber ? `Log · line ${fmt(lineNumber)} of ${fmt(t?.logTotal ?? log.length)}` : "Log"} grow>
         <box flexDirection="column" overflow="hidden">
-          {log.map((line, i) => (
-            <NumberedLine key={line.n ?? i} line={line} hit={line.n === t?.logLine} width={width} />
+          {displayed.map((line, i) => (
+            <NumberedLine
+              key={line.n ?? i}
+              line={line}
+              hit={
+                highlighted === undefined
+                  ? lineNumber !== undefined && line.n === lineNumber
+                  : start + i === highlighted
+              }
+              width={width}
+            />
           ))}
         </box>
       </Pane>

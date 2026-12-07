@@ -628,7 +628,7 @@ export function demoDeck(now = NOW): Deck {
       ].map(([n, text]) => ({
         n: n as number,
         at: ago(1 * hour - 3 * min),
-        stream: "out" as const,
+        stream: Number(n) >= 4811 ? ("err" as const) : ("out" as const),
         text: text as string,
       })),
       42: [

@@ -29,6 +29,10 @@ function agentState(agent: Agent) {
 /** Permission rows in cursor order: down the left column, then the right. */
 export const permissionOrder = permissionColumns.flat().map(([action]) => action)
 
+/** The label a permission row shows, for messages about it. */
+export const permissionLabel = (action: AgentAction) =>
+  permissionColumns.flat().find(([key]) => key === action)?.[1] ?? action
+
 function PermissionRow({
   permission,
   label,

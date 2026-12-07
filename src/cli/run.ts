@@ -37,10 +37,13 @@ async function openProject(cwd: string): Promise<number> {
   const { openDeck } = await import("../tui/run")
   const store = openStore()
   try {
-    const deck = await loadDeck({ cwd: root, store })
+    const onReload = () => loadDeck({ cwd: root, store })
+    const readBuildLog = (id: number, full: boolean) => (full ? store.readLog(id) : store.tailLog(id))
+    const onPauseAgent = (id: string, paused: boolean) => store.updateAgent(id, { paused })
+    const deck = await onReload()
     const firstRun = deck.config.every((entry) => entry.source !== "shipdeck.json")
     if (!firstRun) {
-      await openDeck(deck)
+      await openDeck(deck, { onReload, onPauseAgent, readBuildLog })
       return 0
     }
 
@@ -61,6 +64,9 @@ async function openProject(cwd: string): Promise<number> {
     }
     await openDeck(deck, {
       firstRun,
+      onReload,
+      onPauseAgent,
+      readBuildLog,
       onFirstRunContinue: async (choice) => {
         const config =
           choice === "import"
@@ -69,7 +75,7 @@ async function openProject(cwd: string): Promise<number> {
         if (!config) throw new Error("No EAS profiles to import")
         for (const profile of Object.keys(config.profiles)) resolveProfile(config, profile)
         await writeConfig(root, config, { exclusive: true })
-        return loadDeck({ cwd: root, store })
+        return onReload()
       },
     })
     return 0

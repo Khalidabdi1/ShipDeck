@@ -1,0 +1,295 @@
+import { expect, test } from "bun:test"
+import { RGBA } from "@opentui/core"
+import { testRender } from "@opentui/react/test-utils"
+import { act } from "react"
+import { demoDeck } from "../src/core/demo"
+import { pickedByDefault, storeLength, storeText } from "../src/core/releasenotes"
+import { App, type AppProps } from "../src/tui/app/App"
+import { color } from "../src/tui/theme"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
+
+type Key = Parameters<Awaited<ReturnType<typeof testRender>>["mockInput"]["pressKey"]>[0]
+
+function clock() {
+  let now = 0
+  const timers = new Map<() => void, number>()
+  return {
+    schedule(callback: () => void, ms: number) {
+      timers.set(callback, now + ms)
+      return () => {
+        timers.delete(callback)
+      }
+    },
+    advance(ms: number) {
+      now += ms
+      for (const [callback, deadline] of timers) {
+        if (deadline <= now) {
+          timers.delete(callback)
+          callback()
+        }
+      }
+    },
+  }
+}
+
+async function withDeck(
+  props: Partial<AppProps>,
+  exercise: (screen: {
+    frame: () => string
+    press: (...keys: Key[]) => Promise<void>
+    advance: (ms: number) => Promise<void>
+    background: (fragment: string) => number[] | undefined
+  }) => Promise<void>,
+  width = 112,
+) {
+  const timer = clock()
+  const setup = await testRender(<App deck={demoDeck()} schedule={timer.schedule} {...props} />, {
+    width,
+    height: 34,
+    kittyKeyboard: true,
+  })
+  try {
+    await setup.renderOnce()
+    await exercise({
+      frame: () => setup.captureCharFrame(),
+      press: async (...keys) => {
+        for (const key of keys) {
+          await act(async () => {
+            setup.mockInput.pressKey(key)
+          })
+        }
+        await setup.renderOnce()
+      },
+      advance: async (ms) => {
+        await act(async () => {
+          timer.advance(ms)
+        })
+        await setup.renderOnce()
+      },
+      background: (fragment) =>
+        setup
+          .captureSpans()
+          .lines.flatMap(({ spans }) => spans)
+          .find(({ text }) => text.includes(fragment))
+          ?.bg.toInts(),
+    })
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+}
+
+for (const width of [112, 80]) {
+  test(`the ${width}-column footer clears a flash on a keypress or after four seconds`, async () => {
+    await withDeck(
+      {},
+      async ({ press, frame, advance }) => {
+        const message = "Filtering isn't available yet: it's planned for v0.1.0 (see ROADMAP.md)."
+        await press("/")
+        expect(frame()).toContain(message)
+        expect(frame()).not.toContain(width === 80 ? "1-9 Section" : "n New build")
+        await advance(3999)
+        expect(frame()).toContain(message)
+        await advance(1)
+        expect(frame()).not.toContain(message)
+        await press("/", "ARROW_DOWN")
+        expect(frame()).not.toContain(message)
+        expect(frame()).toContain(width === 80 ? "1-9 Section" : "n New build")
+      },
+      width,
+    )
+  })
+}
+
+test("release notes can change the picked commits, store count and language", async () => {
+  const deck = demoDeck()
+  const notes = deck.releaseNotes
+  if (!notes) throw new Error("Missing demo release notes")
+  const picked = new Set(
+    notes.commits
+      .filter(pickedByDefault)
+      .slice(1)
+      .map((commit) => commit.sha),
+  )
+  const count = storeLength(storeText(notes.commits, picked))
+  await withDeck({ deck, initialSection: "submit" }, async ({ press, frame }) => {
+    await press("w")
+    expect(frame()).toContain(`${storeLength(notes.text)} / 500`)
+    await press(" ")
+    expect(frame()).toContain(`${count} / 500`)
+    expect(frame()).not.toContain("• New tide chart on the home screen")
+    await press("j", "k", " ", "l")
+    expect(frame()).toContain("• New tide chart on the home screen")
+    expect(frame()).toContain("Store text · en-GB")
+  })
+})
+
+test("failed build opens the stored full log, returns on escape and steps through errors", async () => {
+  const deck = demoDeck()
+  const logs = deck.logs[40] ?? []
+  const firstLine = { n: 1, at: deck.now, stream: "out" as const, text: "First stored line" }
+  await withDeck({ deck, readBuildLog: () => [firstLine, ...logs] }, async ({ press, frame, background }) => {
+    await press("ARROW_DOWN", "ARROW_DOWN", "RETURN")
+    expect(frame()).toContain("Build #40 · failed")
+    await press("n")
+    expect(background("FAILURE: Build failed")).toEqual(RGBA.fromHex(color.errWash).toInts())
+    await press("N")
+    expect(background("Unsupported class file")).toEqual(RGBA.fromHex(color.errWash).toInts())
+    await press("l")
+    expect(frame()).toContain("Build #40")
+    expect(frame()).not.toContain("Build #40 · failed")
+    expect(frame()).toContain("First stored line")
+    await press("ESCAPE")
+    expect(frame()).toContain("Build #40 · failed")
+  })
+})
+
+test("agent permissions cycle while keeping human approval and credential limits", async () => {
+  await withDeck({ initialSection: "agents" }, async ({ press, frame }) => {
+    await press("TAB", "e")
+    expect(frame()).toContain("Read builds, logs, devices: ask (demo)")
+    await press("RETURN")
+    expect(frame()).toContain("Read builds, logs, devices: never (demo)")
+    await press("e")
+    expect(frame()).toContain("Read builds, logs, devices: always (demo)")
+    await press("ARROW_DOWN", "ARROW_DOWN", "e")
+    expect(frame()).toContain("Publish to production: never (demo)")
+    await press("RETURN")
+    expect(frame()).toContain("Publish to production: ask (demo)")
+    await press("ARROW_DOWN", "ARROW_DOWN", "e")
+    expect(frame()).toContain("Submit to the stores: never (demo)")
+    await press("RETURN")
+    expect(frame()).toContain("Submit to the stores: ask (demo)")
+    await press("ARROW_DOWN", "e")
+    expect(frame()).toContain("Agents cannot read or export credentials")
+    expect(frame()).toMatch(/Read or export credentials +never/)
+  })
+})
+
+test("agent revocation needs two consecutive presses within four seconds", async () => {
+  await withDeck({ initialSection: "agents" }, async ({ press, frame, advance }) => {
+    await press("x")
+    expect(frame()).toContain("Press x again to revoke claude-code's token")
+    expect(frame()).toContain("Agents (3)")
+    await advance(4000)
+    await press("x")
+    expect(frame()).toContain("Agents (3)")
+    await press("x")
+    expect(frame()).toContain("Revoked claude-code's token (demo)")
+    expect(frame()).toContain("Agents (2)")
+    expect(frame()).not.toContain("claude-code · what it may do")
+  })
+})
+
+test("Env reveals the selected secret for ten seconds", async () => {
+  await withDeck({ initialSection: "env" }, async ({ press, frame, advance }) => {
+    await press("ARROW_DOWN", "ARROW_DOWN")
+    expect(frame()).not.toContain("demo-3f9a")
+    await press("v")
+    expect(frame()).toContain("demo-3f9a")
+    expect(frame()).toContain("Value revealed for 10 seconds")
+    await advance(9999)
+    expect(frame()).toContain("demo-3f9a")
+    await advance(1)
+    expect(frame()).not.toContain("demo-3f9a")
+    expect(frame()).toContain("••••••••••••3f9a")
+  })
+})
+
+test("starting a real build reports the exact planned-action wording", async () => {
+  await withDeck({ deck: { ...demoDeck(), demo: false } }, async ({ press, frame }) => {
+    await press("n", "RETURN")
+    expect(frame()).toContain("Starting builds isn't available yet: it's planned for v0.1.0 (see ROADMAP.md).")
+    expect(frame()).toContain("New build")
+  })
+})
+
+test("demo rollout changes apply to the selected update channel and Play submission", async () => {
+  await withDeck({ initialSection: "updates" }, async ({ press, frame }) => {
+    await press("%")
+    expect(frame()).toContain("Set production rollout to 50% (demo)")
+    await press("2", "t")
+    expect(frame()).toContain("Google Play · alpha")
+    await press("%")
+    expect(frame()).toContain("Google Play · alpha 10%")
+  })
+})
+
+test("editing a real config passes its project path and reloads the deck", async () => {
+  const deck = { ...demoDeck(), demo: false }
+  const edited: string[] = []
+  await withDeck(
+    {
+      deck,
+      initialSection: "config",
+      async openEditor(path) {
+        edited.push(path)
+      },
+      async onReload() {
+        return { ...deck, config: [{ key: "reloaded", value: "yes", source: "shipdeck.json" }] }
+      },
+    },
+    async ({ press, frame }) => {
+      await press("e")
+      expect(edited).toEqual([`${deck.project.root}/shipdeck.json`])
+      expect(frame()).toContain("Closed editor for shipdeck.json")
+      expect(frame()).toContain("reloaded")
+    },
+  )
+})
+
+test("a demo build can be started, canceled and retried without mutating the supplied deck", async () => {
+  const deck = demoDeck()
+  await withDeck({ deck }, async ({ frame, press }) => {
+    await press("n", "RETURN")
+    expect(frame()).toContain("Builds (7)")
+    expect(frame()).toContain("Started #43 (ios) (demo)")
+    await press("RETURN", "f")
+    expect(frame()).toContain("Stopped following")
+    await press("f")
+    expect(frame()).toContain("Following the log")
+    await press("c")
+    expect(frame()).toContain("Canceled build #43 (demo)")
+    await press("ESCAPE", "r")
+    expect(frame()).toContain("Queued build #44 (demo)")
+  })
+  expect(deck.builds).toHaveLength(6)
+})
+
+test("following a real build tails new lines and pausing holds the last view", async () => {
+  const deck = { ...demoDeck(), demo: false }
+  let line = { n: 101, at: deck.now, stream: "out" as const, text: "Live line one" }
+  await withDeck({ deck, readBuildLog: () => [line] }, async ({ frame, press, advance }) => {
+    await press("RETURN")
+    await advance(1_000)
+    expect(frame()).toContain("Live line one")
+    await press("f")
+    line = { ...line, n: 102, text: "Live line two" }
+    await advance(1_000)
+    expect(frame()).toContain("Live line one")
+    expect(frame()).not.toContain("Live line two")
+    await press("f")
+    await advance(1_000)
+    expect(frame()).toContain("Live line two")
+  })
+})
+
+test("long release notes keep the selected commit and the store count visible", async () => {
+  const deck = demoDeck()
+  const commits = Array.from({ length: 50 }, (_, index) => ({
+    sha: String(index),
+    text: `Change ${index}`,
+    type: "feat",
+    breaking: false,
+  }))
+  const text = storeText(commits, new Set(commits.map(({ sha }) => sha)))
+  deck.releaseNotes = { commits, text, language: "en-US" }
+
+  await withDeck({ deck, initialSection: "submit" }, async ({ press, frame }) => {
+    await press("w", "k")
+    expect(frame()).toMatch(/❯ \[x\] feat +Change 49/)
+    expect(frame()).toContain(`${storeLength(text)} / 500`)
+  })
+})

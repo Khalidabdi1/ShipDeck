@@ -35,6 +35,9 @@ export function BuildLogScreen({
   now,
   width,
   logRows = 200,
+  full = false,
+  following = true,
+  interactive = true,
 }: {
   build: Build
   log: LogLine[]
@@ -43,6 +46,9 @@ export function BuildLogScreen({
   width: number
   /** Most lines kept on screen; the pane shows the newest that fit */
   logRows?: number
+  full?: boolean
+  following?: boolean
+  interactive?: boolean
 }) {
   const done = build.steps.filter((s) => s.state === "ok").length
   const total = build.steps.length
@@ -53,6 +59,13 @@ export function BuildLogScreen({
   const half = Math.ceil(build.steps.length / 2)
   const colWidth = Math.floor((width - 3) / 2)
   const tool = current?.name.split(" ")[0] ?? build.steps.at(-1)?.name.split(" ")[0] ?? "build"
+
+  const shown = full ? log : log.slice(-logRows)
+  const rows = shown.map((line, i) => {
+    // Lines are append-only, so the position in the full log is a stable key.
+    const pos = log.length - shown.length + i
+    return <LogRow key={line.n ?? pos} line={line} last={i === shown.length - 1 && build.state === "running"} />
+  })
 
   return (
     <>
@@ -110,13 +123,21 @@ export function BuildLogScreen({
         </box>
       </Pane>
       <Pane title={`Log · ${tool}`} grow>
-        <box flexDirection="column" justifyContent="flex-end" flexGrow={1} overflow="hidden">
-          {log.slice(-logRows).map((line, i, shown) => {
-            // Lines are append-only, so the position in the full log is a stable key.
-            const pos = log.length - shown.length + i
-            return <LogRow key={line.n ?? pos} line={line} last={i === shown.length - 1 && build.state === "running"} />
-          })}
-        </box>
+        {full ? (
+          <scrollbox
+            flexGrow={1}
+            focused={interactive}
+            stickyScroll={following}
+            stickyStart="bottom"
+            scrollbarOptions={{ visible: false }}
+          >
+            {rows}
+          </scrollbox>
+        ) : (
+          <box flexDirection="column" justifyContent="flex-end" flexGrow={1} overflow="hidden">
+            {rows}
+          </box>
+        )}
       </Pane>
     </>
   )

@@ -118,6 +118,7 @@ export interface Submission {
   buildId: number
   store: "app-store" | "play"
   track: string
+  rolloutPercent?: number
   state: BuildState
   label: string
   createdAt: number

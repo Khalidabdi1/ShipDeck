@@ -14,6 +14,8 @@ export interface ReleaseNotesProps {
   text: string
   language: string
   width: number
+  /** At short heights, keep the active commit and the store character count in view. */
+  rowBudget?: number
 }
 
 /** Doop frame 16 · Release notes from git. */
@@ -26,6 +28,7 @@ export function ReleaseNotesScreen({
   text,
   language,
   width,
+  rowBudget,
 }: ReleaseNotesProps) {
   const used = storeLength(text)
   const over = used > STORE_LIMITS.play
@@ -33,6 +36,17 @@ export function ReleaseNotesScreen({
   const full = `Play “What's new” limit ${STORE_LIMITS.play} · TestFlight “What to Test” limit ${STORE_LIMITS.testflight}`
   const short = `Play limit ${STORE_LIMITS.play} · TestFlight ${STORE_LIMITS.testflight}`
   const limits = full.length + count.length + 3 <= width ? full : short
+  const lines = text ? text.split("\n") : []
+  const budget = rowBudget ?? Number.POSITIVE_INFINITY
+  const commitRows = Math.min(commits.length, budget - Math.min(Math.max(1, lines.length), Math.floor(budget / 2)))
+  const start = Math.min(commits.length - commitRows, Math.max(0, selected - commitRows + 1))
+  const textRows = budget - commitRows
+  const storeLines = lines.map((line, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: lines of one text block
+    <text key={i} fg={color.ink} flexShrink={0}>
+      {line}
+    </text>
+  ))
   return (
     <>
       <Pane title={`What's new · ${version}`} focused>
@@ -40,9 +54,9 @@ export function ReleaseNotesScreen({
           <span fg={color.ink}>{`${commits.length} commit${commits.length === 1 ? "" : "s"}`}</span>
           {` ${since ? `since ${since}` : "so far"}. Fixes and features are picked; chores are left out.`}
         </text>
-        {commits.map((c, i) => {
+        {commits.slice(start, start + commitRows).map((c, i) => {
           const on = picked.has(c.sha)
-          const sel = i === selected
+          const sel = start + i === selected
           return (
             <box key={c.sha} flexDirection="row" flexShrink={0}>
               <text fg={color.accent} width={2}>
@@ -62,13 +76,12 @@ export function ReleaseNotesScreen({
         })}
       </Pane>
       <Pane title={`Store text · ${language}`}>
-        {text ? (
-          text.split("\n").map((line, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: lines of one text block
-            <text key={i} fg={color.ink} flexShrink={0}>
-              {line}
-            </text>
-          ))
+        {lines.length > textRows ? (
+          <scrollbox height={textRows} flexShrink={0} scrollbarOptions={{ visible: false }}>
+            {storeLines}
+          </scrollbox>
+        ) : lines.length ? (
+          storeLines
         ) : (
           <text fg={color.faint}>Nothing picked yet. Press space on a commit to include it.</text>
         )}

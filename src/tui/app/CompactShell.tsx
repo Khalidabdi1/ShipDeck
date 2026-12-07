@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
-import { KeyHints, Rule, Status } from "../components"
+import { Rule, Status } from "../components"
 import { color } from "../theme"
-import type { Hint } from "./Shell"
+import { type Flash, Footer, type Hint } from "./Shell"
 import { SECTIONS, type SectionId } from "./sections"
 
 /** Shorter labels so nine numbered tabs fit in 80 columns (Doop frame 15). */
@@ -12,6 +12,7 @@ export interface CompactShellProps {
   projectLine: string
   running: number
   hints: readonly Hint[]
+  flash?: Flash
   children: ReactNode
   overlay?: ReactNode
   /** The tab bar holds the keyboard (it stands in for the sidebar). */
@@ -27,6 +28,7 @@ export function CompactShell({
   projectLine,
   running,
   hints,
+  flash,
   children,
   overlay,
   sidebarFocused = false,
@@ -80,7 +82,7 @@ export function CompactShell({
         )}
       </box>
       <box height={1} />
-      <KeyHints hints={hints} />
+      <Footer hints={hints} flash={flash} />
       <box height={1} />
     </box>
   )

@@ -1,11 +1,16 @@
+import { join } from "node:path"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
-import { type ReactNode, useState } from "react"
-import type { Deck } from "../../core/model"
-import { pickedByDefault } from "../../core/releasenotes"
+import { type ReactNode, useEffect, useRef, useState } from "react"
+import { ZodError } from "zod"
+import { readConfig } from "../../core/config"
+import { probeLocalRunner } from "../../core/deck"
+import type { Agent, Build, Deck, LogLine } from "../../core/model"
+import { pickedByDefault, storeText } from "../../core/releasenotes"
+import { copyToClipboard } from "../clipboard"
 import { type Focus, FocusContext, stepCursor } from "../focus"
 import { buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
 import { AgentSessionScreen, type ApprovalDecision, agentSessionHints } from "../screens/AgentSession"
-import { AgentsScreen, agentsHints, permissionOrder } from "../screens/Agents"
+import { AgentsScreen, agentsHints, permissionLabel, permissionOrder } from "../screens/Agents"
 import { BuildFailedScreen, buildFailedHints, lastGoodBuild } from "../screens/BuildFailed"
 import { BuildLogScreen, buildLogHints } from "../screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../screens/Builds"
@@ -16,30 +21,43 @@ import { EnvScreen, envHints, envRows } from "../screens/Env"
 import { type FirstRunChoice, FirstRunScreen, firstRunHints, setupOptions } from "../screens/FirstRun"
 import { KeysOverlay, keysOverlayHints } from "../screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../screens/NewBuild"
-import { initialNewBuild, moveNewBuild, type NewBuildState } from "../screens/newBuildState"
+import { initialNewBuild, moveNewBuild, type NewBuildState, newBuildCommand } from "../screens/newBuildState"
 import { PublishBlockedScreen, publishBlockedHints } from "../screens/PublishBlocked"
 import { ReleaseNotesScreen, releaseNotesHints } from "../screens/ReleaseNotes"
 import { RunnersScreen, runnersHints, toolchainChecks } from "../screens/Runners"
 import { activeSubmissionCount, SubmitScreen, submitHints } from "../screens/Submit"
 import { channelHistory, UpdatesScreen, updatesHints } from "../screens/Updates"
 import { layout } from "../theme"
+import { nextChoice, permissionAfter, sectionAction, startBuild, unavailable } from "./actions"
 import { CompactShell } from "./CompactShell"
-import { type Hint, Shell, type ShellProps } from "./Shell"
+import { type Flash, type Hint, Shell, type ShellProps } from "./Shell"
 import { SECTIONS, type SectionId, sectionByKey } from "./sections"
 
 export interface AppProps {
   deck: Deck
   initialSection?: SectionId
   firstRun?: boolean
+  openEditor?: (path: string) => Promise<void>
+  onReload?: () => Promise<Deck>
+  onPauseAgent?: (agentId: string, paused: boolean) => Agent | undefined
+  readBuildLog?: (id: number, full: boolean) => LogLine[]
+  schedule?: typeof scheduleTimeout
   onFirstRunContinue?: (choice: FirstRunChoice) => Promise<Deck>
 }
 
 /** A screen opened on top of a section (enter, n, …); esc closes it. */
 type Page =
   | { kind: "agentSession"; agentId: string; sessionId?: string }
-  | { kind: "build"; id: number }
+  | {
+      kind: "build"
+      id: number
+      fullLog?: LogLine[]
+      frozenLog?: LogLine[]
+      highlighted?: number
+      errorLog?: LogLine[]
+    }
   | { kind: "newBuild"; state: NewBuildState }
-  | { kind: "releaseNotes" }
+  | { kind: "releaseNotes"; selected: number; picked: ReadonlySet<string>; text: string; language: string }
   | { kind: "publishBlocked"; publish: NonNullable<Deck["pendingPublish"]> }
 
 interface View {
@@ -56,10 +74,29 @@ interface Cursor {
   lower: number
 }
 
+const FLASH_DURATION = 4_000
+const REVEAL_DURATION = 10_000
+const LANGUAGES = ["en-US", "en-GB", "de-DE", "fr-FR", "ja"]
+
+function scheduleTimeout(callback: () => void, ms: number): () => void {
+  const id = setTimeout(callback, ms)
+  return () => clearTimeout(id)
+}
+
 const HOME: Cursor = { top: 0, zone: 0, lower: 0 }
 
 /** The interactive deck: sidebar navigation, per-section cursor, and the screen for each section. */
-export function App({ deck: initialDeck, initialSection = "builds", firstRun = false, onFirstRunContinue }: AppProps) {
+export function App({
+  deck: initialDeck,
+  initialSection = "builds",
+  firstRun = false,
+  onFirstRunContinue,
+  openEditor,
+  onReload,
+  onPauseAgent,
+  readBuildLog,
+  schedule = scheduleTimeout,
+}: AppProps) {
   const [configuredDeck, setConfiguredDeck] = useState<Deck>()
   const deck = configuredDeck ?? initialDeck
   const [setupDone, setSetupDone] = useState(false)
@@ -70,33 +107,139 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
   const inSetup = firstRun && !setupDone
   const setupChoices = setupOptions(deck)
   const renderer = useRenderer()
-  const { width } = useTerminalDimensions()
+  const { width, height } = useTerminalDimensions()
   const [section, setSection] = useState<SectionId>(initialSection)
   const [cursors, setCursors] = useState<Partial<Record<SectionId, Cursor>>>({})
   /** torlink's two regions: ← / esc / tab go to the sidebar, → / enter / tab come back. */
   const [region, setRegion] = useState<Focus["region"]>("content")
   const [page, setPage] = useState<Page | null>(null)
   const [showKeys, setShowKeys] = useState(false)
+  const [flash, setFlash] = useState<Flash & { revokeAgentId?: string }>()
+  const [reveal, setReveal] = useState<{ name: string }>()
+  const keyCount = useRef(0)
+  const editing = useRef(false)
+  useEffect(() => flash && schedule(() => setFlash(undefined), FLASH_DURATION), [flash, schedule])
+  useEffect(() => reveal && schedule(() => setReveal(undefined), REVEAL_DURATION), [reveal, schedule])
   const [envProfile, setEnvProfile] = useState<string | null>(() =>
     deck.profiles.includes("production") ? "production" : (deck.profiles[0] ?? null),
   )
   const cursor = cursors[section] ?? HOME
   const sel = cursor.top
   const lower = cursor.zone > 0 ? cursor.lower : -1
-  const setCursor = (next: Cursor) => setCursors((all) => ({ ...all, [section]: next }))
-  const goSection = (next: SectionId) => setSection(next)
+  const setCursor = (next: Cursor) => {
+    setReveal(undefined)
+    setCursors((all) => ({ ...all, [section]: next }))
+  }
+  const goSection = (next: SectionId) => {
+    setReveal(undefined)
+    setSection(next)
+  }
 
+  const changeDeck = (changes: Partial<Deck>) =>
+    setConfiguredDeck((previous) => ({ ...(previous ?? initialDeck), ...changes }))
+  const report = (tone: Flash["tone"], text: string) => setFlash({ tone, text })
+  const planned = (action: string) => setFlash(unavailable(action))
+  const demoResult = (text: string) => report("ok", `${text} (demo)`)
+  const newBuild = () => setPage({ kind: "newBuild", state: initialNewBuild(deck) })
+  const configPath = join(deck.project.root, "shipdeck.json")
+
+  const pauseAgent = (agent: Agent | undefined) => {
+    if (!agent) return report("info", "No agent selected")
+    const paused = !agent.paused
+    const persist = !deck.demo && onPauseAgent
+    let next: Agent | undefined = { ...agent, paused }
+    if (persist) {
+      try {
+        next = persist(agent.id, paused)
+      } catch {
+        return report("err", "Could not change agent state")
+      }
+    }
+    if (!next) return report("err", "Could not find this agent in the store")
+    const updated = next
+    changeDeck({ agents: deck.agents.map((entry) => (entry.id === agent.id ? updated : entry)) })
+    const suffix = deck.demo ? " (demo)" : persist ? "" : " for this session"
+    report("ok", `${paused ? "Paused" : "Resumed"} ${agent.name}${suffix}`)
+  }
+
+  const editConfig = async () => {
+    if (!openEditor || deck.demo) return planned("Opening shipdeck.json in an editor")
+    editing.current = true
+    try {
+      await openEditor(configPath)
+      if (onReload) {
+        try {
+          const next = await onReload()
+          setConfiguredDeck(next)
+          setEnvProfile((profile) =>
+            profile === null || next.profiles.includes(profile) ? profile : (next.profiles[0] ?? null),
+          )
+        } catch {
+          return report("err", "Could not reload the project after editing shipdeck.json")
+        }
+      }
+      report("ok", "Closed editor for shipdeck.json")
+    } catch {
+      report("err", "Could not open or finish editing shipdeck.json")
+    } finally {
+      editing.current = false
+    }
+  }
+
+  const runAsyncAction = (work: () => Promise<Flash>) => {
+    const at = keyCount.current
+    void work().then((result) => {
+      if (at === keyCount.current) setFlash(result)
+    })
+  }
+
+  const openLog = (build: Build) => readBuildLog?.(build.id, true) ?? deck.logs[build.id] ?? []
+  const liveBuildId =
+    page?.kind === "build" &&
+    !page.frozenLog &&
+    !page.fullLog &&
+    !deck.demo &&
+    deck.builds.some((build) => build.id === page.id && build.state === "running")
+      ? page.id
+      : undefined
+  useEffect(() => {
+    if (liveBuildId === undefined || !readBuildLog) return
+    const id = liveBuildId
+    let cancel: () => void
+    const refresh = () => {
+      try {
+        const log = readBuildLog(id, false)
+        setConfiguredDeck((previous) => {
+          const current = previous ?? initialDeck
+          const oldLog = current.logs[id]
+          // Stored lines are append-only and numbered, including when the tail is full.
+          if (oldLog?.length === log.length && oldLog.at(-1)?.n === log.at(-1)?.n) return previous
+          return { ...current, logs: { ...current.logs, [id]: log } }
+        })
+      } catch {
+        // Keep the last readable tail and retry on the next poll.
+      }
+      cancel = schedule(refresh, 1_000)
+    }
+    cancel = schedule(refresh, 1_000)
+    return () => cancel()
+  }, [initialDeck, liveBuildId, readBuildLog, schedule])
   const pending = deck.approvals.filter((approval) => !decisions.has(approval.id))
   const agentId = page?.kind === "agentSession" ? page.agentId : deck.agents[sel]?.id
   const sessionApproval =
     page?.kind === "agentSession" && page.sessionId
       ? pending.find((approval) => approval.agentId === page.agentId && approval.sessionId === page.sessionId)
       : undefined
+  const currentAgent = deck.agents.find((agent) => agent.id === agentId)
   const view = page
-    ? pageView(page, deck, width, decisions)
-    : viewFor(section, deck, sel, lower, width, envProfile, pending)
+    ? pageView(page, deck, width, height, decisions, !showKeys)
+    : viewFor(section, deck, sel, lower, width, envProfile, pending, region === "content" ? reveal?.name : undefined)
 
   useKeyboard((key) => {
+    if (editing.current) return
+    keyCount.current += 1
+    setFlash(undefined)
+    const name = key.sequence === "%" || (key.shift && key.name === "5") ? "%" : key.name
     if (key.name === "q" || (key.ctrl && key.name === "c")) {
       renderer.destroy()
       return
@@ -110,7 +253,10 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
       }
       const choice = setupChoices[setupSelected]?.id
       if (enter && choice) {
-        if (choice === "skip" || !onFirstRunContinue) return setSetupDone(true)
+        if (choice === "skip" || !onFirstRunContinue) {
+          setSetupDone(true)
+          return report("info", "Skipped project setup")
+        }
         setSetupBusy(true)
         setSetupError(undefined)
         void onFirstRunContinue(choice).then(
@@ -118,10 +264,12 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
             setConfiguredDeck(nextDeck)
             setEnvProfile(nextDeck.profiles.includes("production") ? "production" : (nextDeck.profiles[0] ?? null))
             setSetupDone(true)
+            report("ok", "Created shipdeck.json")
           },
           () => {
             setSetupError("Could not write shipdeck.json. Choose Start fresh or Skip to continue.")
             setSetupBusy(false)
+            report("err", "Could not write shipdeck.json")
           },
         )
       }
@@ -132,16 +280,64 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
       if (question || key.name === "escape") setShowKeys(false)
       return
     }
-    if (question) return setShowKeys(true)
-    if (section === "agents" && (key.name === "y" || key.name === "n")) {
+    if (question) {
+      setReveal(undefined)
+      return setShowKeys(true)
+    }
+    if (section === "agents" && (!page || page.kind === "agentSession") && (name === "y" || name === "n")) {
       const approval = page ? sessionApproval : pending.find((entry) => entry.agentId === agentId)
       if (deck.demo && approval) {
         const decision = key.name === "y" ? "approved" : "denied"
         setDecisions((previous) =>
           previous.has(approval.id) ? previous : new Map(previous).set(approval.id, decision),
         )
+        return demoResult(decision === "approved" ? "Approved request" : "Denied request")
       }
-      return
+      if (approval) return planned(name === "y" ? "Approving agent requests" : "Denying agent requests")
+      if (name === "n") return report("info", "No pending approval")
+    }
+    if (name === "y" && page?.kind === "build") {
+      // The failed-build page offers "y Copy error" (Doop frame 12): the triage title and the log line.
+      const failed = deck.builds.find((entry) => entry.id === page.id)
+      const triage = failed?.state === "failed" ? failed.triage : undefined
+      if (triage) {
+        const line = (deck.logs[page.id] ?? []).find((entry) => entry.n === triage.logLine)
+        const error = line ? `${triage.title}\n${line.text}` : triage.title
+        return runAsyncAction(async () => {
+          try {
+            if (await copyToClipboard(renderer, error)) return { tone: "ok", text: `Copied: ${triage.title}` }
+          } catch {
+            // Some terminals reject OSC 52 even though the renderer is active.
+          }
+          return { tone: "err", text: "Could not copy to the clipboard" }
+        })
+      }
+    }
+    if (name === "y") {
+      const build =
+        section === "builds"
+          ? page?.kind === "build"
+            ? deck.builds.find((entry) => entry.id === page.id)
+            : deck.builds[sel]
+          : undefined
+      const channel = section === "updates" && !page ? deck.channels[sel] : undefined
+      const command =
+        page?.kind === "newBuild"
+          ? newBuildCommand(page.state)
+          : build
+            ? `shipdeck build -p ${build.os} --profile ${build.profile}`
+            : channel
+              ? `shipdeck update --channel ${channel.name}`
+              : undefined
+      if (!command) return report("info", "Nothing to copy here")
+      return runAsyncAction(async () => {
+        try {
+          if (await copyToClipboard(renderer, command)) return { tone: "ok", text: `Copied: ${command}` }
+        } catch {
+          // Some terminals reject OSC 52 even though the renderer is active.
+        }
+        return { tone: "err", text: "Could not copy to the clipboard" }
+      })
     }
     const up = key.name === "up" || key.name === "k"
     const down = key.name === "down" || key.name === "j"
@@ -153,7 +349,127 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
         return setPage({ kind: "newBuild", state: moveNewBuild(page.state, deck, dir) })
       }
       // Pages without columns go back with ← as well, like leaving torlink's detail view.
-      if (key.name === "escape" || (left && page.kind !== "newBuild")) return setPage(null)
+      if (name === "escape" || (left && page.kind !== "newBuild")) {
+        if (page.kind === "build" && page.fullLog) return setPage({ ...page, fullLog: undefined, frozenLog: undefined })
+        return setPage(null)
+      }
+      if (page.kind === "newBuild") {
+        if (name === "e") return void editConfig()
+        if (enter) {
+          if (!deck.demo) return planned("Starting builds")
+          if (!page.state.profile || !deck.runners.some((runner) => runner.id === page.state.runner && runner.online)) {
+            return report("warn", "Choose a profile and an online runner")
+          }
+          const build = startBuild(page.state, deck)
+          changeDeck({ builds: [build, ...deck.builds] })
+          setPage(null)
+          setCursors((all) => ({ ...all, builds: HOME }))
+          goSection("builds")
+          return demoResult(`Started #${build.id} (${build.os})`)
+        }
+      }
+      if (page.kind === "releaseNotes") {
+        const commits = deck.releaseNotes?.commits ?? []
+        if (up || down) {
+          const next = stepCursor([commits.length], { zone: 0, row: page.selected }, up ? -1 : 1)
+          return setPage({ ...page, selected: next.row })
+        }
+        if (name === "space") {
+          const commit = commits[page.selected]
+          if (!commit) return report("info", "No commit selected")
+          const picked = new Set(page.picked)
+          const included = !picked.delete(commit.sha)
+          if (included) picked.add(commit.sha)
+          setPage({ ...page, picked, text: storeText(commits, picked) })
+          return report("ok", `${included ? "Included" : "Excluded"} commit ${commit.sha}`)
+        }
+        if (name === "l") {
+          const language = nextChoice(LANGUAGES, page.language) ?? LANGUAGES[0] ?? "en-US"
+          setPage({ ...page, language })
+          return report("info", `Language: ${language}`)
+        }
+        if (name === "e") return planned("Editing release notes")
+        if (enter) return planned("Submitting")
+      }
+      if (page.kind === "publishBlocked") {
+        if (name === "n") {
+          newBuild()
+          return report("info", "Opened New build")
+        }
+        if (name === "d") return planned("Viewing the full fingerprint diff")
+        if (name === "s") return planned("Publishing to staging")
+        if (name === "!" || key.sequence === "!") return report("warn", "This update needs a new native build")
+      }
+      if (page.kind === "agentSession") {
+        if (name === "p") return pauseAgent(currentAgent)
+        if (name === "t") return planned("Viewing full agent transcripts")
+      }
+      if (page.kind === "build") {
+        const build = deck.builds.find((entry) => entry.id === page.id)
+        if (!build) return report("info", "No build selected")
+        if (build.state === "failed" && !page.fullLog) {
+          if (name === "l") {
+            setPage({ ...page, fullLog: openLog(build) })
+            return report("info", "Opened full log")
+          }
+          if (name === "n" || name === "N") {
+            const log = page.errorLog ?? openLog(build)
+            const errors = log.flatMap((line, index) => (line.stream === "err" ? [index] : []))
+            if (!errors.length) return report("info", "No error lines in this log")
+            const from =
+              page.highlighted ?? log.findIndex((line) => line.n !== undefined && line.n === build.triage?.logLine)
+            const previous = key.shift || name === "N"
+            const highlighted = previous
+              ? (errors.findLast((index) => index < from) ?? errors.at(-1))
+              : (errors.find((index) => index > from) ?? errors[0])
+            setPage({ ...page, errorLog: log, highlighted })
+            return report("info", `${previous ? "Previous" : "Next"} error`)
+          }
+          if (name === "f") {
+            const command = build.triage?.autoFix?.command
+            return report("info", command ? `Fix: ${command}` : "No suggested fix for this build")
+          }
+          if (name === "d") return planned("Comparing builds")
+          if (name === "r") {
+            const result = sectionAction("builds", "r", deck, deck.builds.indexOf(build), -1)
+            if (result?.deck) {
+              changeDeck(result.deck)
+              setPage(null)
+              setCursors((all) => ({ ...all, builds: HOME }))
+            }
+            if (result) setFlash(result.flash)
+            return
+          }
+        } else {
+          if (name === "f") {
+            const following = page.frozenLog !== undefined
+            setPage({ ...page, frozenLog: following ? undefined : [...(page.fullLog ?? deck.logs[build.id] ?? [])] })
+            return report("info", following ? "Following the log" : "Stopped following")
+          }
+          if (name === "c") {
+            if (!deck.demo) return planned("Canceling builds")
+            if (build.state !== "running") return report("info", "This build is no longer running")
+            changeDeck({
+              builds: deck.builds.map((entry) =>
+                entry.id === build.id
+                  ? {
+                      ...entry,
+                      state: "canceled",
+                      finishedAt: deck.now,
+                      steps: entry.steps.map((step) =>
+                        step.state === "running" ? { ...step, state: "canceled" } : step,
+                      ),
+                    }
+                  : entry,
+              ),
+            })
+            return demoResult(`Canceled build #${build.id}`)
+          }
+          if (name === "o") return planned("Opening build artifacts")
+          if (name === "/") return planned("Searching logs")
+        }
+      }
+      if (name === "/") return planned("Filtering")
       return
     }
     const jump = sectionByKey(key.name)
@@ -171,12 +487,16 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
       if (right || enter || key.name === "tab") return setRegion("content")
       if (key.name === "escape") return
     } else {
-      if (key.name === "escape") return setRegion("sidebar")
+      if (key.name === "escape") {
+        setReveal(undefined)
+        return setRegion("sidebar")
+      }
       // tab: next pane (Doop frame 10): the lists top to bottom, then back to the sidebar.
       if (key.name === "tab") {
         const next = key.shift ? -1 : view.zones.findIndex((rows, zone) => zone > cursor.zone && rows > 0)
         if (next > 0) return setCursor({ top: cursor.top, zone: next, lower: 0 })
         if (cursor.zone > 0) setCursor({ ...cursor, zone: 0 })
+        setReveal(undefined)
         return setRegion("sidebar")
       }
       // Env keeps ←→ for its profiles (Doop frame 13); h still goes to the sidebar.
@@ -187,7 +507,10 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
         setEnvProfile(profiles[(index + step + profiles.length) % profiles.length] ?? null)
         return setCursor(HOME)
       }
-      if (left) return setRegion("sidebar")
+      if (left) {
+        setReveal(undefined)
+        return setRegion("sidebar")
+      }
       if (up || down) {
         const at = cursor.zone === 0 ? { zone: 0, row: cursor.top } : { zone: cursor.zone, row: cursor.lower }
         const next = stepCursor(view.zones, at, up ? -1 : 1)
@@ -198,27 +521,127 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
         )
       }
     }
-    if (section === "agents" && enter && agentId) {
-      const approval = pending.find((entry) => entry.agentId === agentId)
-      const session =
-        deck.sessions.find((entry) => entry.agentId === agentId && entry.id === approval?.sessionId) ??
-        selectedSession(deck, agentId)
-      return setPage({ kind: "agentSession", agentId, sessionId: session?.id })
+    if (name === "/") return planned("Filtering")
+    if (section === "agents") {
+      if (name === "p") return pauseAgent(currentAgent)
+      if (name === "x") {
+        if (!currentAgent) return report("info", "No agent selected")
+        if (flash?.revokeAgentId !== currentAgent.id || key.repeated) {
+          return setFlash({
+            tone: "warn",
+            text: `Press x again to revoke ${currentAgent.name}'s token`,
+            revokeAgentId: currentAgent.id,
+          })
+        }
+        if (!deck.demo) return planned("Revoking agent tokens")
+        const agents = deck.agents.filter((agent) => agent.id !== currentAgent.id)
+        changeDeck({
+          agents,
+          approvals: deck.approvals.filter((approval) => approval.agentId !== currentAgent.id),
+        })
+        setCursor({ top: Math.max(0, Math.min(sel, agents.length - 1)), zone: 0, lower: 0 })
+        return demoResult(`Revoked ${currentAgent.name}'s token`)
+      }
+      if (name === "e" || (enter && lower >= 0)) {
+        if (!currentAgent) return report("info", "No agent selected")
+        const action = permissionOrder[lower]
+        if (!action) {
+          setCursor({ top: sel, zone: 1, lower: 0 })
+          return report("info", "Press e or enter to cycle the selected permission")
+        }
+        if (action === "credentials") return report("warn", "Agents cannot read or export credentials")
+        if (!deck.demo) return planned("Editing agent permissions")
+        const permission = permissionAfter(currentAgent, action)
+        changeDeck({
+          agents: deck.agents.map((agent) =>
+            agent.id === currentAgent.id
+              ? { ...agent, permissions: { ...agent.permissions, [action]: permission } }
+              : agent,
+          ),
+        })
+        return demoResult(`${permissionLabel(action)}: ${permission}`)
+      }
+      if (enter) {
+        if (!currentAgent) return report("info", "No agent selected")
+        const approval = pending.find((entry) => entry.agentId === currentAgent.id)
+        const session =
+          deck.sessions.find((entry) => entry.agentId === currentAgent.id && entry.id === approval?.sessionId) ??
+          selectedSession(deck, currentAgent.id)
+        return setPage({ kind: "agentSession", agentId: currentAgent.id, sessionId: session?.id })
+      }
     }
-    if (section === "submit" && key.name === "w") return setPage({ kind: "releaseNotes" })
-    if (section === "updates" && key.name === "p" && deck.pendingPublish) {
+    if (section === "submit" && name === "w") {
+      const notes = deck.releaseNotes
+      return setPage({
+        kind: "releaseNotes",
+        selected: 0,
+        picked: new Set(notes?.commits.filter(pickedByDefault).map((commit) => commit.sha)),
+        text: notes?.text ?? "",
+        language: notes?.language ?? "en-US",
+      })
+    }
+    if (section === "updates" && name === "p" && deck.pendingPublish) {
       return setPage({ kind: "publishBlocked", publish: deck.pendingPublish })
     }
     if (section === "builds") {
-      if (key.name === "n") return setPage({ kind: "newBuild", state: initialNewBuild(deck) })
+      if (name === "n") return newBuild()
       const build = deck.builds[sel]
       if (enter && build) return setPage({ kind: "build", id: build.id })
+    }
+    if (section === "config") {
+      if (name === "e") return void editConfig()
+      if (name === "v") {
+        return runAsyncAction(async () => {
+          try {
+            await readConfig(deck.project.root)
+            return { tone: "ok", text: "shipdeck.json is valid" }
+          } catch (error) {
+            const issue = error instanceof ZodError ? error.issues[0]?.message : undefined
+            const text =
+              issue ?? (error instanceof SyntaxError ? "Invalid JSON in shipdeck.json" : "Could not read shipdeck.json")
+            return { tone: "err", text }
+          }
+        })
+      }
+    }
+    if (section === "env" && (name === "v" || (name === "x" && deck.demo))) {
+      const entry = envRows(deck.env, envProfile)[sel]
+      if (!entry) return report("info", "No environment variable selected")
+      if (name === "v") {
+        if (region !== "content") return report("info", "Focus the Env list to reveal a value")
+        setReveal({ name: entry.name })
+        return report("info", "Value revealed for 10 seconds")
+      }
+      const env = deck.env.filter((variable) => variable !== entry)
+      changeDeck({ env })
+      setCursor({ ...HOME, top: Math.max(0, Math.min(sel, envRows(env, envProfile).length - 1)) })
+      return demoResult(`Deleted ${entry.name}`)
+    }
+    if (section === "runners" && name === "c" && !deck.demo) {
+      const local = probeLocalRunner()
+      const previous = deck.runners.find((runner) => runner.kind === "local")
+      const runners = previous
+        ? deck.runners.map((runner) =>
+            runner === previous
+              ? { ...local, busy: runner.busy, cacheBytes: runner.cacheBytes, lastBuildAt: runner.lastBuildAt }
+              : runner,
+          )
+        : [local, ...deck.runners]
+      changeDeck({ runners })
+      return report("ok", `Checked local: Xcode ${local.xcode ?? "unavailable"}, JDK ${local.jdk ?? "unavailable"}`)
+    }
+    const result = sectionAction(section, enter ? "enter" : name, deck, sel, lower)
+    if (result) {
+      if (result.deck) changeDeck(result.deck)
+      if (result.selected !== undefined) setCursor({ ...HOME, top: result.selected })
+      if (result.go) goSection(result.go)
+      setFlash(result.flash)
     }
   })
 
   if (inSetup) {
     return (
-      <Shell mode="setup" section={section} counts={{}} hints={firstRunHints}>
+      <Shell mode="setup" section={section} counts={{}} hints={firstRunHints} flash={flash}>
         <FirstRunScreen deck={deck} selected={setupSelected} width={Math.max(0, width - 8)} error={setupError} />
       </Shell>
     )
@@ -241,7 +664,7 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
           projectLine={`${deck.project.displayPath.split("/").pop()} · ${deck.project.version} (${deck.project.buildNumber})`}
           running={running}
           hints={
-            showKeys || section === "submit" || section === "updates" || section === "agents"
+            showKeys || page || section !== "builds"
               ? hintBar
               : [
                   ["1-9", "Section"],
@@ -251,6 +674,7 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
                   ["?", "More"],
                 ]
           }
+          flash={flash}
           overlay={overlay}
         >
           {view.node}
@@ -264,6 +688,7 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
         section={section}
         counts={counts}
         hints={hintBar}
+        flash={flash}
         overlay={overlay}
         sidebarFocused={region === "sidebar" && !page}
       >
@@ -302,6 +727,7 @@ function viewFor(
   width: number,
   envProfile: string | null,
   pending: Deck["approvals"],
+  revealed?: string,
 ): View {
   const inner = Math.max(0, width < layout.compactBelow ? width - 8 : paneInnerWidth(width))
   switch (section) {
@@ -380,7 +806,16 @@ function viewFor(
       }
     case "env":
       return {
-        node: <EnvScreen env={deck.env} profiles={deck.profiles} profile={envProfile} selected={sel} width={inner} />,
+        node: (
+          <EnvScreen
+            env={deck.env}
+            profiles={deck.profiles}
+            profile={envProfile}
+            selected={sel}
+            width={inner}
+            revealed={revealed}
+          />
+        ),
         hints: envHints,
         zones: [envRows(deck.env, envProfile).length],
       }
@@ -409,7 +844,14 @@ function selectedSession(deck: Deck, agentId: string) {
   )
 }
 
-function pageView(page: Page, deck: Deck, width: number, decisions: ReadonlyMap<string, ApprovalDecision>): View {
+function pageView(
+  page: Page,
+  deck: Deck,
+  width: number,
+  height: number,
+  decisions: ReadonlyMap<string, ApprovalDecision>,
+  interactive: boolean,
+): View {
   const inner = Math.max(0, width < layout.compactBelow ? width - 8 : paneInnerWidth(width))
   if (page.kind === "newBuild") {
     return { node: <NewBuildScreen deck={deck} state={page.state} width={inner} />, hints: newBuildHints, zones: [] }
@@ -423,11 +865,12 @@ function pageView(page: Page, deck: Deck, width: number, decisions: ReadonlyMap<
           version={deck.project.version}
           since={notes?.since}
           commits={commits}
-          picked={new Set(commits.filter(pickedByDefault).map((commit) => commit.sha))}
-          selected={0}
-          text={notes?.text ?? ""}
-          language={notes?.language ?? "en-US"}
+          picked={page.picked}
+          selected={page.selected}
+          text={page.text}
+          language={page.language}
           width={inner}
+          rowBudget={Math.max(2, height - (width < layout.compactBelow ? 19 : 21))}
         />
       ),
       hints: releaseNotesHints,
@@ -469,16 +912,26 @@ function pageView(page: Page, deck: Deck, width: number, decisions: ReadonlyMap<
   }
   const build = deck.builds.find((b) => b.id === page.id)
   if (!build) return { node: null, hints: [["esc", "Back"]], zones: [] }
-  const log = deck.logs[build.id] ?? []
-  if (build.state === "failed") {
+  const log = page.frozenLog ?? page.fullLog ?? deck.logs[build.id] ?? []
+  if (build.state === "failed" && !page.fullLog) {
     return {
-      node: <BuildFailedScreen build={build} log={log} width={inner} />,
+      node: <BuildFailedScreen build={build} log={page.errorLog ?? log} width={inner} highlighted={page.highlighted} />,
       hints: buildFailedHints(lastGoodBuild(build, deck.builds)),
       zones: [],
     }
   }
   return {
-    node: <BuildLogScreen build={build} log={log} now={deck.now} width={inner} />,
+    node: (
+      <BuildLogScreen
+        build={build}
+        log={log}
+        now={deck.now}
+        width={inner}
+        full={page.fullLog !== undefined}
+        following={page.frozenLog === undefined}
+        interactive={interactive}
+      />
+    ),
     hints: buildLogHints,
     zones: [],
   }

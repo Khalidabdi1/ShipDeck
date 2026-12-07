@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { defaultConfig, readConfig, resolveProfile, type ShipdeckConfig } from "./config"
 import type { ConfigEntry, Deck, EnvVar, Runner } from "./model"
 import { findProjectRoot, readProject } from "./project"
+import { commitsSince, lastReleaseTag, pickedByDefault, storeText } from "./releasenotes"
 import type { Store } from "./store"
 
 function probe(command: string[]): string | undefined {
@@ -135,7 +136,11 @@ export async function loadDeck({
   const root = findProjectRoot(cwd)
   if (!root) throw new Error(`No Expo project found from ${cwd}`)
 
-  const [project, { config, source }] = await Promise.all([readProject(root, readAppConfig), loadConfig(root)])
+  const [project, { config, source }, notes] = await Promise.all([
+    readProject(root, readAppConfig),
+    loadConfig(root),
+    releaseNotes(root),
+  ])
   const profiles = Object.keys(config.profiles)
   const builds = store.listBuilds()
   const runners: Runner[] = [
@@ -162,6 +167,7 @@ export async function loadDeck({
     runners,
     builds,
     submissions: store.listSubmissions(),
+    ...(notes && { releaseNotes: notes }),
     channels: store.listChannels(),
     updates: store.listUpdates(),
     credentials: [],
@@ -181,5 +187,17 @@ export async function loadDeck({
     config: configEntries("", config, source),
     logs: Object.fromEntries(builds.map(({ id }) => [id, store.tailLog(id)])),
     now,
+  }
+}
+
+/** Projects outside Git can still open the deck with an empty release-notes page. */
+async function releaseNotes(root: string): Promise<Deck["releaseNotes"]> {
+  try {
+    const since = await lastReleaseTag(root)
+    const commits = await commitsSince(root, since)
+    const picked = new Set(commits.filter(pickedByDefault).map(({ sha }) => sha))
+    return { since, commits, text: storeText(commits, picked), language: "en-US" }
+  } catch {
+    return undefined
   }
 }

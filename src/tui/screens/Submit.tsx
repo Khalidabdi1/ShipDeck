@@ -32,7 +32,11 @@ export function SubmitScreen({
       text: (s) => `#${s.buildId}`,
       render: (s, _, cells) => <text fg={color.muted}>{ellipsize(`#${s.buildId}`, cells)}</text>,
     },
-    { header: "Destination", text: (s) => `${s.store === "play" ? "Google Play" : "App Store Connect"} · ${s.track}` },
+    {
+      header: "Destination",
+      text: (s) =>
+        `${s.store === "play" ? "Google Play" : "App Store Connect"} · ${s.track}${s.rolloutPercent === undefined ? "" : ` ${s.rolloutPercent}%`}`,
+    },
     {
       header: "Status",
       width: 16,
