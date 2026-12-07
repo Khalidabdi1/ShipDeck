@@ -21,11 +21,11 @@ account, using their own Mac or Linux machines.
 - [x] Runners and toolchain checks (08)
 - [x] Credentials (06), Devices (07), Config (09), Env & secrets (13)
 - [x] Release notes from git (16)
-- [ ] Submit to the App Store and Google Play (04)
-- [ ] Updates: channels, rollout and adoption (05)
-- [ ] Publish blocked by the native-change guard (14)
+- [x] Submit (04) and Updates with channels, rollout and adoption (05)
+- [x] Publish blocked by the native-change guard (14)
+- [x] Keys overlay (10)
 - [ ] Agents (19) and agent session with build provenance (20)
-- [ ] Keys overlay (10), first run with `eas.json` import (11), problem and empty states (18)
+- [ ] First run with `eas.json` import (11), problem and empty states (18)
 - [ ] Open a real project (today the TUI runs on the `--demo` project)
 
 ### Builds
