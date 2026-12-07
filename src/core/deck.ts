@@ -1,0 +1,178 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { defaultConfig, readConfig, resolveProfile, type ShipdeckConfig } from "./config"
+import type { ConfigEntry, Deck, EnvVar, Runner } from "./model"
+import { findProjectRoot, readProject } from "./project"
+import type { Store } from "./store"
+
+function probe(command: string[]): string | undefined {
+  try {
+    const result = Bun.spawnSync(command, {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 3000,
+      killSignal: "SIGKILL",
+    })
+    if (result.success) {
+      return result.stdout.toString().trim() || result.stderr.toString().trim() || undefined
+    }
+  } catch {
+    // Tools such as Java and Xcode may be absent.
+  }
+}
+
+function linuxVersion(): string | undefined {
+  try {
+    const release = readFileSync("/etc/os-release", "utf8")
+    return release
+      .match(/^VERSION_ID=(.*)$/m)?.[1]
+      ?.trim()
+      .replace(/^["']|["']$/g, "")
+  } catch {
+    // Some Linux distributions omit /etc/os-release.
+  }
+}
+
+/** Highest installed Android platform, e.g. "36" from $ANDROID_HOME/platforms/android-36. */
+function latestAndroidPlatform(sdkRoot: string): string | undefined {
+  try {
+    const levels = readdirSync(join(sdkRoot, "platforms"))
+      .map((d) => /^android-(\d+)/.exec(d)?.[1])
+      .filter((v): v is string => v !== undefined)
+      .map(Number)
+    return levels.length ? String(Math.max(...levels)) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Disk usage of the volume holding `path`, from `df -k`. */
+function diskUsage(path: string): Runner["disk"] {
+  const out = probe(["df", "-k", path])?.split("\n")[1]?.trim().split(/\s+/)
+  const total = Number(out?.[1])
+  const used = Number(out?.[2])
+  return Number.isFinite(total) && total > 0 ? { usedBytes: used * 1024, totalBytes: total * 1024 } : undefined
+}
+
+/** Inspect the local host. Missing or unresponsive tools leave their versions unset. */
+export function probeLocalRunner(): Runner {
+  const os = process.platform === "darwin" ? "macos" : "linux"
+  const osVersion = os === "macos" ? probe(["sw_vers", "-productVersion"]) : linuxVersion()
+  const xcode = os === "macos" ? probe(["xcodebuild", "-version"])?.match(/^Xcode\s+(\S+)/m)?.[1] : undefined
+  const jdk = probe(["java", "-version"])?.match(/\bversion\s+"([^"]+)"/)?.[1]
+  const node = probe(["node", "--version"])?.replace(/^v/, "")
+  const chip =
+    os === "macos" ? probe(["sysctl", "-n", "machdep.cpu.brand_string"])?.replace(/^Apple\s+/, "") : undefined
+  const cocoapods = os === "macos" ? probe(["pod", "--version"]) : undefined
+  const sdkRoot = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT
+  const androidSdk = sdkRoot ? latestAndroidPlatform(sdkRoot) : undefined
+  const disk = diskUsage("/")
+
+  return {
+    id: "local",
+    kind: "local",
+    os,
+    osVersion: osVersion ?? "",
+    cores: navigator.hardwareConcurrency,
+    ...(xcode && { xcode }),
+    ...(jdk && { jdk }),
+    ...(node && { node }),
+    ...(chip && { chip }),
+    ...(cocoapods && { cocoapods }),
+    ...(androidSdk && { androidSdk }),
+    ...(disk && { disk }),
+    online: true,
+    busy: 0,
+  }
+}
+
+function configEntries(key: string, value: unknown, source: ConfigEntry["source"]): ConfigEntry[] {
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value)
+    if (entries.length > 0) {
+      return entries.flatMap(([child, value]) => configEntries(key ? `${key}.${child}` : child, value, source))
+    }
+  }
+  return [{ key, value: typeof value === "string" ? value : JSON.stringify(value), source }]
+}
+
+function profileEnv(config: ShipdeckConfig, profiles: string[]): EnvVar[] {
+  const byProfile = profiles.map((name) => [name, resolveProfile(config, name).env ?? {}] as const)
+  const names = new Set(byProfile.flatMap(([, env]) => Object.keys(env)))
+  return [...names].sort().map((name) => ({
+    name,
+    values: Object.fromEntries(
+      byProfile.map(([profile, env]) => [profile, Object.hasOwn(env, name) ? (env[name] ?? null) : null]),
+    ),
+    secret: false,
+  }))
+}
+
+async function loadConfig(root: string): Promise<{ config: ShipdeckConfig; source: ConfigEntry["source"] }> {
+  try {
+    return { config: await readConfig(root), source: "shipdeck.json" }
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return { config: defaultConfig(), source: "default" }
+    }
+    throw error
+  }
+}
+
+/** Assemble the snapshot rendered by the TUI from the project, configuration, and store. */
+export async function loadDeck({
+  cwd,
+  store,
+  now = Date.now(),
+  readAppConfig,
+}: {
+  cwd: string
+  store: Store
+  now?: number
+  readAppConfig?: Parameters<typeof readProject>[1]
+}): Promise<Deck> {
+  const root = findProjectRoot(cwd)
+  if (!root) throw new Error(`No Expo project found from ${cwd}`)
+
+  const [project, { config, source }] = await Promise.all([readProject(root, readAppConfig), loadConfig(root)])
+  const profiles = Object.keys(config.profiles)
+  const builds = store.listBuilds()
+  const runners: Runner[] = [
+    probeLocalRunner(),
+    ...config.runners.map(
+      ({ id, host, os }): Runner => ({
+        id,
+        host,
+        os,
+        kind: "ssh",
+        osVersion: "",
+        cores: 0,
+        online: false,
+        busy: 0,
+      }),
+    ),
+  ]
+  for (const runner of runners) {
+    runner.busy = store.countRunningBuilds(runner.id)
+  }
+
+  return {
+    project,
+    runners,
+    builds,
+    submissions: store.listSubmissions(),
+    channels: store.listChannels(),
+    updates: store.listUpdates(),
+    credentials: [],
+    env: profileEnv(config, profiles),
+    profiles,
+    devices: [],
+    agents: store.listAgents(),
+    approvals: store.listApprovals(),
+    sessions: store.listSessions(),
+    config: configEntries("", config, source),
+    logs: Object.fromEntries(builds.map(({ id }) => [id, store.tailLog(id)])),
+    now,
+  }
+}

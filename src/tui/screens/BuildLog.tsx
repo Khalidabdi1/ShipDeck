@@ -88,8 +88,7 @@ export function BuildLogScreen({
         <box height={1} />
         <box flexDirection="row" gap={3}>
           {[build.steps.slice(0, half), build.steps.slice(half)].map((col, c) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: two fixed columns
-            <box key={c} flexDirection="column" width={colWidth}>
+            <box key={c === 0 ? "left" : "right"} flexDirection="column" width={colWidth}>
               {col.map((step) => {
                 const now = step.state === "running"
                 const todo = step.state === "queued"
@@ -112,9 +111,11 @@ export function BuildLogScreen({
       </Pane>
       <Pane title={`Log · ${tool}`} grow>
         <box flexDirection="column" justifyContent="flex-end" flexGrow={1} overflow="hidden">
-          {log.slice(-logRows).map((line, i, shown) => (
-            <LogRow key={`${line.at}-${i}`} line={line} last={i === shown.length - 1 && build.state === "running"} />
-          ))}
+          {log.slice(-logRows).map((line, i, shown) => {
+            // Lines are append-only, so the position in the full log is a stable key.
+            const pos = log.length - shown.length + i
+            return <LogRow key={line.n ?? pos} line={line} last={i === shown.length - 1 && build.state === "running"} />
+          })}
         </box>
       </Pane>
     </>
