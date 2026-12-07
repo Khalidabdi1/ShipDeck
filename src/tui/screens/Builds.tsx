@@ -2,12 +2,13 @@ import { TextAttributes } from "@opentui/core"
 import type { Build, Deck } from "../../core/model"
 import { Actor, type Column, Pane, Platform, Status, Table } from "../components"
 import { age, buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
-import { color } from "../theme"
+import { color, layout } from "../theme"
 
 const dot = <span fg={color.faint}>{" · "}</span>
 
 /** Doop frame 01 · Builds (home). */
 export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: number; cols: number }) {
+  const compact = cols < layout.compactBelow
   const { project } = deck
   const local = deck.runners.find((r) => r.kind === "local")
   const remote = deck.runners.find((r) => r.kind === "ssh")
@@ -15,16 +16,33 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
     { header: "#", text: (b) => String(b.id) },
     { header: "OS", text: (b) => (b.os === "ios" ? "iOS" : "AND"), render: (b) => <Platform os={b.os} /> },
     { header: "Profile", text: (b) => b.profile },
-    { header: "Version", text: versionLabel },
+    { header: "Version", text: versionLabel, optional: true },
     {
       header: "Status",
-      text: (b) => `x ${buildStatusLabel(b)}`,
-      render: (b) => <Status state={b.state} label={buildStatusLabel(b)} />,
+      text: (b) => `x ${buildStatusLabel(b, compact)}`,
+      render: (b) => <Status state={b.state} label={buildStatusLabel(b, compact)} />,
     },
-    { header: "Runner", text: (b) => b.runner },
-    { header: "By", text: (b) => `x ${b.by.name}`, render: (b) => <Actor kind={b.by.kind} name={b.by.name} /> },
+    { header: "Runner", text: (b) => b.runner, optional: true },
+    {
+      header: "By",
+      optional: true,
+      text: (b) => `x ${b.by.name}`,
+      render: (b) => <Actor kind={b.by.kind} name={b.by.name} />,
+    },
     { header: "Age", text: (b) => age(b.createdAt, deck.now), align: "right" },
   ]
+  const table = (
+    <Pane title={`Builds (${deck.builds.length})`} focused>
+      <Table
+        columns={compact ? columns.filter((c) => !c.optional) : columns}
+        rows={deck.builds}
+        selected={selected}
+        width={compact ? cols - 2 - 2 - 4 : paneInnerWidth(cols)}
+        nameColumn={2}
+      />
+    </Pane>
+  )
+  if (compact) return table
   return (
     <>
       <Pane title="Project">
@@ -55,9 +73,7 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
           ) : null}
         </text>
       </Pane>
-      <Pane title={`Builds (${deck.builds.length})`} focused>
-        <Table columns={columns} rows={deck.builds} selected={selected} width={paneInnerWidth(cols)} nameColumn={2} />
-      </Pane>
+      {table}
     </>
   )
 }

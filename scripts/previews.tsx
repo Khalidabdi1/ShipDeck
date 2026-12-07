@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { demoDeck } from "../src/core/demo"
+import { App } from "../src/tui/app/App"
 import { Shell } from "../src/tui/app/Shell"
 import {
   Actor,
@@ -145,5 +146,10 @@ export const previews: Record<string, { width: number; height: number; node: () 
         <BuildsScreen deck={demoDeck()} selected={0} cols={112} />
       </Shell>
     ),
+  },
+  compact: {
+    width: 80,
+    height: 20,
+    node: () => <App deck={demoDeck()} />,
   },
 }

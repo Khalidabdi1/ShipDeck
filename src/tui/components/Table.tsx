@@ -40,8 +40,25 @@ export function columnWidths<Row>(columns: Column<Row>[], rows: Row[], width: nu
   return widths
 }
 
+/** Drops `optional` columns, last first, until the natural widths fit (Doop frame 15). */
+export function fitColumns<Row>(columns: Column<Row>[], rows: Row[], width: number, gap: number): Column<Row>[] {
+  const kept = [...columns]
+  const natural = (cols: Column<Row>[]) =>
+    CURSOR +
+    cols.reduce((sum, c) => sum + Math.max(stringWidth(c.header), ...rows.map((r) => stringWidth(c.text(r)))), 0) +
+    gap * (cols.length - 1)
+  while (natural(kept) > width) {
+    const i = kept.findLastIndex((c) => c.optional)
+    if (i < 0) break
+    kept.splice(i, 1)
+  }
+  return kept
+}
+
 /** A Doop table: bold muted header row, ❯ cursor, selected row in ink with its name column in accent. */
-export function Table<Row>({ columns, rows, selected = -1, width, nameColumn, gap = 1 }: TableProps<Row>) {
+export function Table<Row>({ columns: all, rows, selected = -1, width, nameColumn, gap = 1 }: TableProps<Row>) {
+  const columns = fitColumns(all, rows, width, gap)
+  const nameIndex = nameColumn === undefined ? undefined : columns.indexOf(all[nameColumn] as Column<Row>)
   const widths = columnWidths(columns, rows, width, gap)
   return (
     <box flexDirection="column">
@@ -72,7 +89,7 @@ export function Table<Row>({ columns, rows, selected = -1, width, nameColumn, ga
             </text>
             {columns.map((c, i) => {
               const w = widths[i] ?? 0
-              const isName = sel && nameColumn === i
+              const isName = sel && nameIndex === i
               return (
                 <box
                   key={c.header || i}

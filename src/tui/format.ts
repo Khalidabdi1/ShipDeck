@@ -24,10 +24,11 @@ export function duration(ms: number): string {
 
 export const versionLabel = (b: Pick<Build, "version" | "buildNumber">) => `${b.version} (${b.buildNumber})`
 
-export function buildStatusLabel(b: Build): string {
+export function buildStatusLabel(b: Build, short = false): string {
   switch (b.state) {
     case "running":
-      return b.progress === undefined ? "building" : `building ${b.progress}%`
+      if (b.progress === undefined) return "building"
+      return short ? `${b.progress}%` : `building ${b.progress}%`
     case "ok":
       return "finished"
     case "failed":
