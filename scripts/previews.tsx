@@ -19,6 +19,8 @@ import {
 import { paneInnerWidth } from "../src/tui/format"
 import { BuildLogScreen, buildLogHints } from "../src/tui/screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
+import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
+import { initialNewBuild } from "../src/tui/screens/newBuildState"
 import { color } from "../src/tui/theme"
 
 function preview(width: number, height: number, content: ReactNode) {
@@ -163,6 +165,19 @@ export const previews: Record<string, { width: number; height: number; node: () 
       return (
         <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={buildLogHints}>
           <BuildLogScreen build={build} log={deck.logs[42] ?? []} now={deck.now} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  newbuild: {
+    width: 112,
+    height: 28,
+    node: () => {
+      const deck = demoDeck()
+      const state = { ...initialNewBuild(deck), after: "submit" }
+      return (
+        <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={newBuildHints}>
+          <NewBuildScreen deck={deck} state={state} width={paneInnerWidth(112)} />
         </Shell>
       )
     },

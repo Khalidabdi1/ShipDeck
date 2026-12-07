@@ -22,6 +22,10 @@ export interface Project {
   sdk: string
   version: string
   buildNumber: number
+  /** Gradle wrapper version, when the android folder exists */
+  gradle?: string
+  /** Whether build numbers are bumped automatically */
+  autoIncrement?: boolean
 }
 
 export interface Runner {
@@ -205,6 +209,8 @@ export interface Deck {
   credentials: Credential[]
   env: EnvVar[]
   profiles: string[]
+  /** What each profile builds, for picker hints */
+  profileInfo?: Record<string, { distribution: "store" | "internal" | "simulator"; devClient?: boolean }>
   devices: Device[]
   agents: Agent[]
   approvals: Approval[]

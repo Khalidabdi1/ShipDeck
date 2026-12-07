@@ -21,6 +21,8 @@ export function demoDeck(now = NOW): Deck {
       sdk: "54",
       version: "2.4.0",
       buildNumber: 118,
+      gradle: "8.14",
+      autoIncrement: true,
     },
     runners: [
       {
@@ -50,6 +52,17 @@ export function demoDeck(now = NOW): Deck {
         online: true,
         busy: 0,
         cacheBytes: 9.1e9,
+      },
+      {
+        id: "mac-mini",
+        kind: "ssh",
+        host: "maya@mac-mini.local",
+        os: "macos",
+        osVersion: "15.3",
+        cores: 8,
+        xcode: "26.0",
+        online: false,
+        busy: 0,
       },
     ],
     builds: [
@@ -169,6 +182,11 @@ export function demoDeck(now = NOW): Deck {
     credentials: [],
     env: [],
     profiles: ["development", "preview", "production"],
+    profileInfo: {
+      development: { distribution: "internal", devClient: true },
+      preview: { distribution: "internal" },
+      production: { distribution: "store" },
+    },
     devices: [],
     agents: [],
     approvals: [],
