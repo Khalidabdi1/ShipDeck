@@ -41,19 +41,22 @@ export function newBuildOptions(deck: Deck): Record<NewBuildColumn, PickerOption
               : "ad-hoc / apk"
       return { value: name, label: name, hint }
     }),
-    runner: deck.runners.map((r) => ({
-      value: r.id,
-      label: r.id,
-      hint:
-        r.kind === "local"
-          ? "this machine"
-          : !r.online
-            ? "ssh · offline"
-            : r.os === "linux"
-              ? "ssh · Android"
-              : "ssh · iOS + Android",
-      disabled: !r.online,
-    })),
+    // This machine first, then remotes in config order (Doop frame 03).
+    runner: [...deck.runners]
+      .sort((a, b) => Number(b.kind === "local") - Number(a.kind === "local"))
+      .map((r) => ({
+        value: r.id,
+        label: r.id,
+        hint:
+          r.kind === "local"
+            ? "this machine"
+            : !r.online
+              ? "ssh · offline"
+              : r.os === "linux"
+                ? "ssh · Android"
+                : "ssh · iOS + Android",
+        disabled: !r.online,
+      })),
     after: [
       { value: "nothing", label: "nothing", hint: "keep artifact" },
       { value: "install", label: "install", hint: "on a device" },
