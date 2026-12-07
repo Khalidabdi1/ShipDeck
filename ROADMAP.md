@@ -24,9 +24,9 @@ account, using their own Mac or Linux machines.
 - [x] Submit (04) and Updates with channels, rollout and adoption (05)
 - [x] Publish blocked by the native-change guard (14)
 - [x] Keys overlay (10)
-- [ ] Agents (19) and agent session with build provenance (20)
-- [ ] First run with `eas.json` import (11), problem and empty states (18)
-- [ ] Open a real project (today the TUI runs on the `--demo` project)
+- [x] Agents (19) and agent session with build provenance (20)
+- [x] First run with `eas.json` import (11), problem and empty states (18)
+- [x] Open a real Expo project (`shipdeck` in the project folder; `--demo` for the demo)
 
 ### Builds
 
@@ -42,7 +42,7 @@ account, using their own Mac or Linux machines.
 ### Credentials and env
 
 - [x] Encrypted vault (age) in `~/.shipdeck/vault`
-- [ ] Vault key stored in the OS keychain (macOS Keychain, Linux Secret Service), as the design states
+- [x] Vault key stored in the OS keychain (macOS Keychain, Linux Secret Service), as the design states
 - [ ] Generate and renew certificates and profiles through the App Store Connect API
 - [ ] Import an Android upload keystore
 - [ ] Register iOS devices for ad-hoc builds
