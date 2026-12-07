@@ -4,11 +4,14 @@ import { Decrypter, Encrypter, generateX25519Identity, identityToRecipient } fro
 
 /**
  * The vault keeps signing material and secret env values on this machine, encrypted with age
- * (X25519). The identity lives in `<vault>/identity.txt` with 0600 permissions, like an SSH key:
- * anyone who can read your home directory as you can open the vault, nobody else can.
+ * (X25519). The age identity (the key) is kept, in order of preference:
+ *   1. in SHIPDECK_VAULT_KEY, for CI and headless runners;
+ *   2. in the OS keychain (macOS Keychain, Linux Secret Service, Windows Credential Manager);
+ *   3. in `<vault>/identity.txt` with 0600 permissions, only when no keychain is available.
+ * `vault.keyStore` says which one is in use, so the UI never claims more than is true.
  *
  * Layout:
- *   <vault>/identity.txt            the age identity (secret)
+ *   <vault>/identity.txt            the age identity, only with the file fallback (secret)
  *   <vault>/<scope>/<name>.age      one encrypted entry
  *   <vault>/<scope>/index.json      non-secret metadata for listing (kind, size, dates)
  *
@@ -24,9 +27,19 @@ export interface VaultEntryMeta {
   info?: Record<string, string | number | boolean>
 }
 
+/** Where the vault's key is kept. */
+export type KeyStoreKind = "env" | "keychain" | "file"
+
+export interface KeyStore {
+  kind: KeyStoreKind
+  get(): Promise<string | null>
+  set(identity: string): Promise<void>
+}
+
 export interface Vault {
   dir: string
   recipient: string
+  keyStore: KeyStoreKind
   put(
     scope: string,
     name: string,
@@ -55,30 +68,81 @@ function ensureDir(path: string): void {
   chmodSync(path, 0o700)
 }
 
-async function loadOrCreateIdentity(dir: string): Promise<string> {
+const KEYCHAIN_SERVICE = "dev.shipdeck.vault"
+const IDENTITY = /^AGE-SECRET-KEY-1[0-9A-Z]+$/
+
+/** The key file next to the vault, 0600 like an SSH key. Used only when there is no keychain. */
+export function fileKeyStore(dir: string): KeyStore {
   const file = join(dir, "identity.txt")
-  if (existsSync(file)) {
-    const lines = readFileSync(file, "utf8").split("\n")
-    const key = lines.find((l) => l.startsWith("AGE-SECRET-KEY-"))
-    if (!key) throw new Error(`${file} does not contain an age identity.`)
-    return key.trim()
-  }
-  const identity = await generateX25519Identity()
-  const recipient = await identityToRecipient(identity)
-  writeFileSync(
-    file,
-    `# ShipDeck vault identity. Keep it secret; back it up somewhere safe.\n# public key: ${recipient}\n${identity}\n`,
-    {
-      mode: 0o600,
+  return {
+    kind: "file",
+    async get() {
+      if (!existsSync(file)) return null
+      const key = readFileSync(file, "utf8")
+        .split("\n")
+        .find((l) => l.startsWith("AGE-SECRET-KEY-"))
+      if (!key) throw new Error(`${file} does not contain an age identity.`)
+      return key.trim()
     },
-  )
-  chmodSync(file, 0o600)
+    async set(identity) {
+      const recipient = await identityToRecipient(identity)
+      const note = "# ShipDeck vault identity. Keep it secret; back it up somewhere safe."
+      writeFileSync(file, `${note}\n# public key: ${recipient}\n${identity}\n`, { mode: 0o600 })
+      chmodSync(file, 0o600)
+    },
+  }
+}
+
+/** The OS keychain, one entry per vault folder. */
+export function keychainKeyStore(dir: string): KeyStore {
+  const entry = { service: KEYCHAIN_SERVICE, name: dir }
+  return {
+    kind: "keychain",
+    get: () => Bun.secrets.get(entry),
+    set: (identity) => Bun.secrets.set({ ...entry, value: identity }),
+  }
+}
+
+/**
+ * Pick where the key lives: the environment, then the keychain, then the file. A keychain that
+ * can't be reached (no Secret Service on a headless Linux box) falls back to the file, and an
+ * existing key file is kept so a vault made without a keychain still opens.
+ */
+export async function defaultKeyStore(dir: string, env = process.env): Promise<KeyStore> {
+  const fromEnv = env.SHIPDECK_VAULT_KEY?.trim()
+  if (fromEnv) {
+    if (!IDENTITY.test(fromEnv)) throw new Error("SHIPDECK_VAULT_KEY is not an age identity (AGE-SECRET-KEY-1…).")
+    return {
+      kind: "env",
+      get: async () => fromEnv,
+      set: async () => {
+        throw new Error("The vault key comes from SHIPDECK_VAULT_KEY and can't be replaced here.")
+      },
+    }
+  }
+  const file = fileKeyStore(dir)
+  if (await file.get()) return file
+  const keychain = keychainKeyStore(dir)
+  try {
+    await keychain.get()
+    return keychain
+  } catch {
+    return file
+  }
+}
+
+async function loadOrCreateIdentity(store: KeyStore): Promise<string> {
+  const existing = await store.get()
+  if (existing) return existing
+  const identity = await generateX25519Identity()
+  await store.set(identity)
   return identity
 }
 
-export async function openVault(dir: string): Promise<Vault> {
+export async function openVault(dir: string, keyStore?: KeyStore): Promise<Vault> {
   ensureDir(dir)
-  const identity = await loadOrCreateIdentity(dir)
+  const store = keyStore ?? (await defaultKeyStore(dir))
+  const identity = await loadOrCreateIdentity(store)
   const recipient = await identityToRecipient(identity)
 
   const scopeDir = (scope: string) => {
@@ -109,6 +173,7 @@ export async function openVault(dir: string): Promise<Vault> {
   return {
     dir,
     recipient,
+    keyStore: store.kind,
     get,
     async put(scope, name, data, meta) {
       const path = entryPath(scope, name)

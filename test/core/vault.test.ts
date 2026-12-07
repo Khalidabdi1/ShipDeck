@@ -2,13 +2,13 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { assertSafeName, openVault } from "../../src/core/vault"
+import { assertSafeName, defaultKeyStore, fileKeyStore, openVault } from "../../src/core/vault"
 
 const tmp = () => mkdtempSync(join(tmpdir(), "shipdeck-vault-"))
 
 test("stores entries encrypted and reads them back", async () => {
   const dir = tmp()
-  const vault = await openVault(dir)
+  const vault = await openVault(dir, fileKeyStore(dir))
   await vault.put("com.harbortide.app", "keystore", "super secret bytes", {
     kind: "keystore",
     info: { alias: "upload" },
@@ -24,7 +24,7 @@ test("stores entries encrypted and reads them back", async () => {
 
 test("the identity and entries are private to the user", async () => {
   const dir = tmp()
-  const vault = await openVault(dir)
+  const vault = await openVault(dir, fileKeyStore(dir))
   await vault.put("app", "p8", "k", { kind: "store-key" })
   expect(statSync(join(dir, "identity.txt")).mode & 0o777).toBe(0o600)
   expect(statSync(join(dir, "app", "p8.age")).mode & 0o777).toBe(0o600)
@@ -33,9 +33,9 @@ test("the identity and entries are private to the user", async () => {
 
 test("reopening uses the same identity", async () => {
   const dir = tmp()
-  const a = await openVault(dir)
+  const a = await openVault(dir, fileKeyStore(dir))
   await a.put("app", "secret", "value", { kind: "env" })
-  const b = await openVault(dir)
+  const b = await openVault(dir, fileKeyStore(dir))
   expect(b.recipient).toBe(a.recipient)
   expect(await b.getText("app", "secret")).toBe("value")
 })
@@ -51,4 +51,39 @@ test("remove deletes the entry and its index row", async () => {
   vault.remove("app", "one")
   expect(vault.has("app", "one")).toBe(false)
   expect(vault.list("app")).toEqual([])
+})
+
+test("CI can supply the key in SHIPDECK_VAULT_KEY", async () => {
+  const dir = tmp()
+  await openVault(dir, fileKeyStore(dir))
+  const key = await fileKeyStore(dir).get()
+  const env = { SHIPDECK_VAULT_KEY: key ?? "" }
+  const store = await defaultKeyStore(tmp(), env)
+  expect(store.kind).toBe("env")
+  expect(await store.get()).toBe(key)
+  await expect(defaultKeyStore(tmp(), { SHIPDECK_VAULT_KEY: "not-a-key" })).rejects.toThrow("not an age identity")
+})
+
+test("an existing key file keeps being used", async () => {
+  const dir = tmp()
+  await openVault(dir, fileKeyStore(dir))
+  expect((await defaultKeyStore(dir, {})).kind).toBe("file")
+})
+
+test("a vault reports where its key is kept", async () => {
+  const dir = tmp()
+  let saved: string | null = null
+  const memory = {
+    kind: "keychain" as const,
+    get: async () => saved,
+    set: async (v: string) => {
+      saved = v
+    },
+  }
+  const vault = await openVault(dir, memory)
+  expect(vault.keyStore).toBe("keychain")
+  expect(saved).toMatch(/^AGE-SECRET-KEY-1/)
+  await vault.put("app", "x", "secret", { kind: "env" })
+  const again = await openVault(dir, memory)
+  expect(await again.getText("app", "x")).toBe("secret")
 })
