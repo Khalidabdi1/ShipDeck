@@ -75,7 +75,7 @@ account, using their own Mac or Linux machines.
 - [x] Single-binary builds for macOS, Linux (glibc and musl) and Windows, published as `shipdeck-cli`
 - [x] CI on Linux, macOS and Windows; a release workflow that only runs on a version tag
 - [x] AGENTS.md for coding agents
-- [ ] README with screenshots, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT
+- [x] README with screenshots, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT
 - [ ] Tested end to end on a real Expo app (Android locally; iOS on a Mac with Xcode)
 
 ## Later
