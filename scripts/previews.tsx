@@ -17,6 +17,7 @@ import {
   Wordmark,
 } from "../src/tui/components"
 import { paneInnerWidth } from "../src/tui/format"
+import { BuildFailedScreen, buildFailedHints, lastGoodBuild } from "../src/tui/screens/BuildFailed"
 import { BuildLogScreen, buildLogHints } from "../src/tui/screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
 import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
@@ -178,6 +179,23 @@ export const previews: Record<string, { width: number; height: number; node: () 
       return (
         <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={newBuildHints}>
           <NewBuildScreen deck={deck} state={state} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  failed: {
+    width: 112,
+    height: 30,
+    node: () => {
+      const deck = demoDeck()
+      const build = deck.builds.find((b) => b.id === 40)!
+      return (
+        <Shell
+          section="builds"
+          counts={{ builds: 1, agents: 3, runners: 2 }}
+          hints={buildFailedHints(lastGoodBuild(build, deck.builds))}
+        >
+          <BuildFailedScreen build={build} log={deck.logs[40] ?? []} width={paneInnerWidth(112)} />
         </Shell>
       )
     },

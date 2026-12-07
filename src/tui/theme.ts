@@ -27,6 +27,8 @@ export const color = {
   info: "#8fb0cc",
   /** Warnings: expiring credentials, blocked publish */
   warn: "#d9b45a",
+  /** The failing log line: err at 14% over ground (Doop: color-mix(err 14%, transparent)) */
+  errWash: "#2a161a",
 } as const
 
 export type ColorName = keyof typeof color

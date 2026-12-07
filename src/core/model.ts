@@ -61,8 +61,10 @@ export interface BuildTriage {
   title: string
   cause: string
   fix: string
-  /** Index into the log of the line that matters */
+  /** 1-based number of the log line that matters */
   logLine?: number
+  /** Total lines in the log, for "line 4,812 of 5,213" */
+  logTotal?: number
   autoFix?: { label: string; command: string }
 }
 
@@ -90,6 +92,8 @@ export interface Build {
 }
 
 export interface LogLine {
+  /** 1-based line number in the full log */
+  n?: number
   at: number
   stream: "out" | "err" | "step"
   text: string
