@@ -45,6 +45,16 @@ export interface Runner {
   busy: number
   /** Disk used by caches, in bytes */
   cacheBytes?: number
+  /** CPU name, e.g. "M3 Pro" */
+  chip?: string
+  /** Package manager found, e.g. "pnpm 10" */
+  packageManager?: string
+  /** JDK vendor, e.g. "Temurin" */
+  jdkVendor?: string
+  ndk?: string
+  cocoapods?: string
+  disk?: { usedBytes: number; totalBytes: number }
+  lastBuildAt?: number
 }
 
 export interface BuildStep {

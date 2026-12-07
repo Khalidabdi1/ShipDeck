@@ -22,6 +22,7 @@ import { BuildLogScreen, buildLogHints } from "../src/tui/screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../src/tui/screens/Builds"
 import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
 import { initialNewBuild } from "../src/tui/screens/newBuildState"
+import { RunnersScreen, runnersHints } from "../src/tui/screens/Runners"
 import { color } from "../src/tui/theme"
 
 function preview(width: number, height: number, content: ReactNode) {
@@ -196,6 +197,24 @@ export const previews: Record<string, { width: number; height: number; node: () 
           hints={buildFailedHints(lastGoodBuild(build, deck.builds))}
         >
           <BuildFailedScreen build={build} log={deck.logs[40] ?? []} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  runners: {
+    width: 112,
+    height: 26,
+    node: () => {
+      const deck = demoDeck()
+      return (
+        <Shell section="runners" counts={{ builds: 1, agents: 3, runners: 2 }} hints={runnersHints}>
+          <RunnersScreen
+            runners={deck.runners}
+            builds={deck.builds}
+            selected={0}
+            width={paneInnerWidth(112)}
+            now={deck.now}
+          />
         </Shell>
       )
     },
