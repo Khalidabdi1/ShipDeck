@@ -14,13 +14,23 @@ export interface CompactShellProps {
   hints: readonly Hint[]
   children: ReactNode
   overlay?: ReactNode
+  /** The tab bar holds the keyboard (it stands in for the sidebar). */
+  sidebarFocused?: boolean
 }
 
 /**
  * Doop frame 15: under 100 columns the wordmark becomes a text header, the sidebar becomes
  * numbered tabs, and screens drop their lower-priority columns.
  */
-export function CompactShell({ section, projectLine, running, hints, children, overlay }: CompactShellProps) {
+export function CompactShell({
+  section,
+  projectLine,
+  running,
+  hints,
+  children,
+  overlay,
+  sidebarFocused = false,
+}: CompactShellProps) {
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={color.ground} paddingX={1} paddingTop={1}>
       <box flexDirection="row">
@@ -40,7 +50,7 @@ export function CompactShell({ section, projectLine, running, hints, children, o
           return (
             <span key={s.id}>
               <span fg={on ? color.accent : color.faint}>{`${i > 0 ? "  " : ""}${i + 1}`}</span>
-              <span fg={on ? color.accent : color.muted}>
+              <span fg={on ? color.accent : color.muted} bg={on && sidebarFocused ? color.line : undefined}>
                 {on ? <b>{SHORT[s.id] ?? s.label}</b> : (SHORT[s.id] ?? s.label)}
               </span>
             </span>

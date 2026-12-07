@@ -13,12 +13,15 @@ export function SubmitScreen({
   submissions,
   accounts,
   selected,
+  lowerSelected = -1,
   width,
   now,
 }: {
   submissions: Submission[]
   accounts: Credential[]
   selected: number
+  /** Selected store account while the cursor is in the lower pane, else -1 */
+  lowerSelected?: number
   width: number
   now: number
 }) {
@@ -60,7 +63,7 @@ export function SubmitScreen({
 
   return (
     <>
-      <Pane title={`Submissions (${activeSubmissionCount(submissions)} active)`} focused>
+      <Pane title={`Submissions (${activeSubmissionCount(submissions)} active)`} focused zone={0}>
         <Table
           columns={columns}
           rows={submissions}
@@ -72,8 +75,16 @@ export function SubmitScreen({
           rowDetail={(s) => s.detail}
         />
       </Pane>
-      <Pane title="Store accounts">
-        <Table columns={accountColumns} rows={accounts} width={width} showHeader={false} cursorWidth={3} gap={2} />
+      <Pane title="Store accounts" zone={1}>
+        <Table
+          columns={accountColumns}
+          rows={accounts}
+          selected={lowerSelected}
+          width={width}
+          showHeader={false}
+          cursorWidth={3}
+          gap={2}
+        />
       </Pane>
     </>
   )

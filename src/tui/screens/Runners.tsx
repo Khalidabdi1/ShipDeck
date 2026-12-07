@@ -49,12 +49,15 @@ export function RunnersScreen({
   runners,
   builds,
   selected,
+  lowerSelected = -1,
   width,
   now,
 }: {
   runners: Runner[]
   builds: Build[]
   selected: number
+  /** Selected toolchain check while the cursor is in the lower pane, else -1 */
+  lowerSelected?: number
   width: number
   now: number
 }) {
@@ -76,19 +79,24 @@ export function RunnersScreen({
   const colWidth = Math.floor((width - 4) / 2)
   return (
     <>
-      <Pane title={`Runners (${online} of ${runners.length} online)`} focused>
+      <Pane title={`Runners (${online} of ${runners.length} online)`} focused zone={0}>
         <Table columns={columns} rows={runners} selected={selected} width={width} nameColumn={0} gap={2} />
       </Pane>
       {r ? (
-        <Pane title={`${r.id} · toolchain`}>
+        <Pane title={`${r.id} · toolchain`} zone={1}>
           {r.online ? (
             <>
               <box flexDirection="row" gap={4}>
                 {[checks.slice(0, half), checks.slice(half)].map((col, c) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: two fixed columns
                   <box key={c} flexDirection="column" width={colWidth}>
-                    {col.map((ch) => (
-                      <box key={ch.label} flexDirection="row" justifyContent="space-between">
+                    {col.map((ch, i) => (
+                      <box
+                        key={ch.label}
+                        flexDirection="row"
+                        justifyContent="space-between"
+                        backgroundColor={c * half + i === lowerSelected ? color.line : undefined}
+                      >
                         <Status state={ch.state} label={ch.label} />
                         <text fg={color.muted}>{ch.note}</text>
                       </box>

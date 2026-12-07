@@ -6,25 +6,33 @@ import { NoChannelsNotice } from "./ProblemStates"
 
 const deviceCount = new Intl.NumberFormat("en-US")
 
+/** A channel's updates, newest first: the rows of the history pane. */
+export function channelHistory(channel: Channel | undefined, updates: Update[]): Update[] {
+  return channel
+    ? updates.filter((update) => update.channel === channel.name).sort((a, b) => b.createdAt - a.createdAt)
+    : []
+}
+
 /** Doop frame 05 · Update channels and the selected channel's history. */
 export function UpdatesScreen({
   channels,
   updates,
   selected,
+  lowerSelected = -1,
   width,
   now,
 }: {
   channels: Channel[]
   updates: Update[]
   selected: number
+  /** Selected history row while the cursor is in the lower pane, else -1 */
+  lowerSelected?: number
   width: number
   now: number
 }) {
   const byId = new Map(updates.map((update) => [update.id, update]))
   const channel = channels[selected]
-  const history = channel
-    ? updates.filter((update) => update.channel === channel.name).sort((a, b) => b.createdAt - a.createdAt)
-    : []
+  const history = channelHistory(channel, updates)
   const columns: Column<Channel>[] = [
     { header: "Channel", width: 12, text: (c) => c.name },
     { header: "Runtime", width: 9, text: (c) => c.runtimeVersion },
@@ -52,7 +60,7 @@ export function UpdatesScreen({
 
   return (
     <>
-      <Pane title={`Channels (${channels.length})`} focused>
+      <Pane title={`Channels (${channels.length})`} focused zone={0}>
         {channels.length === 0 ? (
           <NoChannelsNotice />
         ) : (
@@ -68,11 +76,18 @@ export function UpdatesScreen({
         )}
       </Pane>
       {channel && (
-        <Pane title={`${channel.name} · history`}>
-          {history.map((update) => {
+        <Pane title={`${channel.name} · history`} zone={1}>
+          {history.map((update, row) => {
             const live = update.id === channel.updateId
             return (
-              <text key={update.id} fg={color.muted} wrapMode="none" truncate flexShrink={0}>
+              <text
+                key={update.id}
+                fg={color.muted}
+                bg={row === lowerSelected ? color.line : undefined}
+                wrapMode="none"
+                truncate
+                flexShrink={0}
+              >
                 <span fg={color.faint}>{update.id}</span>{" "}
                 <span fg={live ? color.ink : color.muted}>{update.message}</span>
                 {" · "}

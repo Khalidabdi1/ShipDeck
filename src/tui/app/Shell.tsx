@@ -14,13 +14,23 @@ export interface ShellProps {
   children: ReactNode
   overlay?: ReactNode
   mode?: "deck" | "setup" | "reference"
+  /** The sidebar holds the keyboard (← or esc from the content). */
+  sidebarFocused?: boolean
 }
 
 /**
  * The frame every Doop screen shares: wordmark, rule, sidebar + main column, key hints.
  * Spacing follows the Doop frames: 4-column side padding, one empty row between blocks.
  */
-export function Shell({ section, counts, hints, children, overlay, mode = "deck" }: ShellProps) {
+export function Shell({
+  section,
+  counts,
+  hints,
+  children,
+  overlay,
+  mode = "deck",
+  sidebarFocused = false,
+}: ShellProps) {
   if (mode !== "deck") {
     return (
       <box flexDirection="column" width="100%" height="100%" backgroundColor={color.ground} paddingX={4} paddingTop={1}>
@@ -58,7 +68,7 @@ export function Shell({ section, counts, hints, children, overlay, mode = "deck"
           {SECTIONS.map((s) => (
             <box key={s.id} flexDirection="column">
               {"groupStart" in s && s.groupStart ? <box height={1} /> : null}
-              <NavItem label={s.label} count={counts[s.id]} active={s.id === section} />
+              <NavItem label={s.label} count={counts[s.id]} active={s.id === section} focused={sidebarFocused} />
             </box>
           ))}
         </box>

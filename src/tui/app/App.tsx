@@ -2,9 +2,10 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { type ReactNode, useState } from "react"
 import type { Deck } from "../../core/model"
 import { pickedByDefault } from "../../core/releasenotes"
+import { type Focus, FocusContext, stepCursor } from "../focus"
 import { buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
 import { AgentSessionScreen, type ApprovalDecision, agentSessionHints } from "../screens/AgentSession"
-import { AgentsScreen, agentsHints } from "../screens/Agents"
+import { AgentsScreen, agentsHints, permissionOrder } from "../screens/Agents"
 import { BuildFailedScreen, buildFailedHints, lastGoodBuild } from "../screens/BuildFailed"
 import { BuildLogScreen, buildLogHints } from "../screens/BuildLog"
 import { BuildsScreen, buildsHints } from "../screens/Builds"
@@ -18,9 +19,9 @@ import { NewBuildScreen, newBuildHints } from "../screens/NewBuild"
 import { initialNewBuild, moveNewBuild, type NewBuildState } from "../screens/newBuildState"
 import { PublishBlockedScreen, publishBlockedHints } from "../screens/PublishBlocked"
 import { ReleaseNotesScreen, releaseNotesHints } from "../screens/ReleaseNotes"
-import { RunnersScreen, runnersHints } from "../screens/Runners"
+import { RunnersScreen, runnersHints, toolchainChecks } from "../screens/Runners"
 import { activeSubmissionCount, SubmitScreen, submitHints } from "../screens/Submit"
-import { UpdatesScreen, updatesHints } from "../screens/Updates"
+import { channelHistory, UpdatesScreen, updatesHints } from "../screens/Updates"
 import { layout } from "../theme"
 import { CompactShell } from "./CompactShell"
 import { type Hint, Shell, type ShellProps } from "./Shell"
@@ -44,9 +45,18 @@ type Page =
 interface View {
   node: ReactNode
   hints: readonly Hint[]
-  /** Rows the cursor can move over */
-  rows: number
+  /** Rows the cursor can move over in each list, top pane first (see stepCursor) */
+  zones: number[]
 }
+
+/** A section's cursor: the row in the top list, and where it is when it moved into a lower pane. */
+interface Cursor {
+  top: number
+  zone: number
+  lower: number
+}
+
+const HOME: Cursor = { top: 0, zone: 0, lower: 0 }
 
 /** The interactive deck: sidebar navigation, per-section cursor, and the screen for each section. */
 export function App({ deck: initialDeck, initialSection = "builds", firstRun = false, onFirstRunContinue }: AppProps) {
@@ -62,13 +72,19 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
   const renderer = useRenderer()
   const { width } = useTerminalDimensions()
   const [section, setSection] = useState<SectionId>(initialSection)
-  const [cursor, setCursor] = useState<Partial<Record<SectionId, number>>>({})
+  const [cursors, setCursors] = useState<Partial<Record<SectionId, Cursor>>>({})
+  /** torlink's two regions: ← / esc / tab go to the sidebar, → / enter / tab come back. */
+  const [region, setRegion] = useState<Focus["region"]>("content")
   const [page, setPage] = useState<Page | null>(null)
   const [showKeys, setShowKeys] = useState(false)
   const [envProfile, setEnvProfile] = useState<string | null>(() =>
     deck.profiles.includes("production") ? "production" : (deck.profiles[0] ?? null),
   )
-  const sel = cursor[section] ?? 0
+  const cursor = cursors[section] ?? HOME
+  const sel = cursor.top
+  const lower = cursor.zone > 0 ? cursor.lower : -1
+  const setCursor = (next: Cursor) => setCursors((all) => ({ ...all, [section]: next }))
+  const goSection = (next: SectionId) => setSection(next)
 
   const pending = deck.approvals.filter((approval) => !decisions.has(approval.id))
   const agentId = page?.kind === "agentSession" ? page.agentId : deck.agents[sel]?.id
@@ -76,7 +92,9 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
     page?.kind === "agentSession" && page.sessionId
       ? pending.find((approval) => approval.agentId === page.agentId && approval.sessionId === page.sessionId)
       : undefined
-  const view = page ? pageView(page, deck, width, decisions) : viewFor(section, deck, sel, width, envProfile, pending)
+  const view = page
+    ? pageView(page, deck, width, decisions)
+    : viewFor(section, deck, sel, lower, width, envProfile, pending)
 
   useKeyboard((key) => {
     if (key.name === "q" || (key.ctrl && key.name === "c")) {
@@ -125,16 +143,61 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
       }
       return
     }
+    const up = key.name === "up" || key.name === "k"
+    const down = key.name === "down" || key.name === "j"
+    const left = key.name === "left" || key.name === "h"
+    const right = key.name === "right" || key.name === "l"
     if (page) {
-      if (key.name === "escape") return setPage(null)
       if (page.kind === "newBuild" && ["up", "down", "left", "right"].includes(key.name)) {
         const dir = key.name as "up" | "down" | "left" | "right"
         return setPage({ kind: "newBuild", state: moveNewBuild(page.state, deck, dir) })
       }
+      // Pages without columns go back with ← as well, like leaving torlink's detail view.
+      if (key.name === "escape" || (left && page.kind !== "newBuild")) return setPage(null)
       return
     }
     const jump = sectionByKey(key.name)
-    if (jump) return setSection(jump)
+    if (jump) {
+      goSection(jump)
+      return setRegion("content")
+    }
+    if (region === "sidebar") {
+      if (up || down) {
+        const i = SECTIONS.findIndex((s) => s.id === section)
+        const next = SECTIONS[(i + (up ? -1 : 1) + SECTIONS.length) % SECTIONS.length]
+        if (next) goSection(next.id)
+        return
+      }
+      if (right || enter || key.name === "tab") return setRegion("content")
+      if (key.name === "escape") return
+    } else {
+      if (key.name === "escape") return setRegion("sidebar")
+      // tab: next pane (Doop frame 10): the lists top to bottom, then back to the sidebar.
+      if (key.name === "tab") {
+        const next = key.shift ? -1 : view.zones.findIndex((rows, zone) => zone > cursor.zone && rows > 0)
+        if (next > 0) return setCursor({ top: cursor.top, zone: next, lower: 0 })
+        if (cursor.zone > 0) setCursor({ ...cursor, zone: 0 })
+        return setRegion("sidebar")
+      }
+      // Env keeps ←→ for its profiles (Doop frame 13); h still goes to the sidebar.
+      if (section === "env" && (key.name === "left" || key.name === "right")) {
+        const profiles = [...deck.profiles, null]
+        const index = profiles.indexOf(envProfile)
+        const step = key.name === "left" ? -1 : 1
+        setEnvProfile(profiles[(index + step + profiles.length) % profiles.length] ?? null)
+        return setCursor(HOME)
+      }
+      if (left) return setRegion("sidebar")
+      if (up || down) {
+        const at = cursor.zone === 0 ? { zone: 0, row: cursor.top } : { zone: cursor.zone, row: cursor.lower }
+        const next = stepCursor(view.zones, at, up ? -1 : 1)
+        return setCursor(
+          next.zone === 0
+            ? { top: next.row, zone: 0, lower: 0 }
+            : { top: cursor.top, zone: next.zone, lower: next.row },
+        )
+      }
+    }
     if (section === "agents" && enter && agentId) {
       const approval = pending.find((entry) => entry.agentId === agentId)
       const session =
@@ -146,25 +209,10 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
     if (section === "updates" && key.name === "p" && deck.pendingPublish) {
       return setPage({ kind: "publishBlocked", publish: deck.pendingPublish })
     }
-    if (section === "env" && (key.name === "left" || key.name === "right")) {
-      const profiles = [...deck.profiles, null]
-      const index = profiles.indexOf(envProfile)
-      const step = key.name === "left" ? -1 : 1
-      setEnvProfile(profiles[(index + step + profiles.length) % profiles.length] ?? null)
-      return setCursor((c) => ({ ...c, env: 0 }))
-    }
     if (section === "builds") {
       if (key.name === "n") return setPage({ kind: "newBuild", state: initialNewBuild(deck) })
       const build = deck.builds[sel]
       if (enter && build) return setPage({ kind: "build", id: build.id })
-    }
-    if (key.name === "up" || key.name === "k") return setCursor((c) => ({ ...c, [section]: Math.max(0, sel - 1) }))
-    if (key.name === "down" || key.name === "j")
-      return setCursor((c) => ({ ...c, [section]: Math.min(Math.max(0, view.rows - 1), sel + 1) }))
-    if (key.name === "tab") {
-      const i = SECTIONS.findIndex((s) => s.id === section)
-      const next = SECTIONS[(i + (key.shift ? SECTIONS.length - 1 : 1)) % SECTIONS.length]
-      if (next) setSection(next.id)
     }
   })
 
@@ -181,35 +229,47 @@ export function App({ deck: initialDeck, initialSection = "builds", firstRun = f
     delete counts.env
   }
   const hintBar = showKeys ? keysOverlayHints : view.hints
+  const focus: Focus = page ? { region: "content", zone: 0 } : { region, zone: cursor.zone }
   const overlay = showKeys ? <KeysOverlay width={Math.max(6, width - (width < layout.compactBelow ? 2 : 8))} /> : null
   if (width < layout.compactBelow) {
     const running = deck.builds.filter((b) => b.state === "running").length
     return (
-      <CompactShell
-        section={section}
-        projectLine={`${deck.project.displayPath.split("/").pop()} · ${deck.project.version} (${deck.project.buildNumber})`}
-        running={running}
-        hints={
-          showKeys || section === "submit" || section === "updates" || section === "agents"
-            ? hintBar
-            : [
-                ["1-9", "Section"],
-                ["n", "New"],
-                ["enter", "Logs"],
-                ["r", "Retry"],
-                ["?", "More"],
-              ]
-        }
-        overlay={overlay}
-      >
-        {view.node}
-      </CompactShell>
+      <FocusContext.Provider value={focus}>
+        <CompactShell
+          section={section}
+          sidebarFocused={region === "sidebar" && !page}
+          projectLine={`${deck.project.displayPath.split("/").pop()} · ${deck.project.version} (${deck.project.buildNumber})`}
+          running={running}
+          hints={
+            showKeys || section === "submit" || section === "updates" || section === "agents"
+              ? hintBar
+              : [
+                  ["1-9", "Section"],
+                  ["n", "New"],
+                  ["enter", "Logs"],
+                  ["r", "Retry"],
+                  ["?", "More"],
+                ]
+          }
+          overlay={overlay}
+        >
+          {view.node}
+        </CompactShell>
+      </FocusContext.Provider>
     )
   }
   return (
-    <Shell section={section} counts={counts} hints={hintBar} overlay={overlay}>
-      {view.node}
-    </Shell>
+    <FocusContext.Provider value={focus}>
+      <Shell
+        section={section}
+        counts={counts}
+        hints={hintBar}
+        overlay={overlay}
+        sidebarFocused={region === "sidebar" && !page}
+      >
+        {view.node}
+      </Shell>
+    </FocusContext.Provider>
   )
 }
 
@@ -238,6 +298,7 @@ function viewFor(
   section: SectionId,
   deck: Deck,
   sel: number,
+  lower: number,
   width: number,
   envProfile: string | null,
   pending: Deck["approvals"],
@@ -248,35 +309,47 @@ function viewFor(
       return {
         node: <BuildsScreen deck={deck} selected={sel} cols={width} />,
         hints: buildsHints,
-        rows: deck.builds.length,
+        zones: [deck.builds.length],
       }
-    case "submit":
+    case "submit": {
+      const accounts = deck.storeAccounts ?? deck.credentials.filter((c) => c.kind === "store-key")
       return {
         node: (
           <SubmitScreen
             submissions={deck.submissions}
-            accounts={deck.storeAccounts ?? deck.credentials.filter((c) => c.kind === "store-key")}
+            accounts={accounts}
             selected={sel}
+            lowerSelected={lower}
             width={inner}
             now={deck.now}
           />
         ),
         hints: submitHints,
-        rows: deck.submissions.length,
+        zones: [deck.submissions.length, accounts.length],
       }
+    }
     case "updates":
       return {
         node: (
-          <UpdatesScreen channels={deck.channels} updates={deck.updates} selected={sel} width={inner} now={deck.now} />
+          <UpdatesScreen
+            channels={deck.channels}
+            updates={deck.updates}
+            selected={sel}
+            lowerSelected={lower}
+            width={inner}
+            now={deck.now}
+          />
         ),
         hints: updatesHints,
-        rows: deck.channels.length,
+        zones: [deck.channels.length, channelHistory(deck.channels[sel], deck.updates).length],
       }
     case "agents":
       return {
-        node: <AgentsScreen agents={deck.agents} approvals={pending} selected={sel} width={inner} />,
+        node: (
+          <AgentsScreen agents={deck.agents} approvals={pending} selected={sel} lowerSelected={lower} width={inner} />
+        ),
         hints: agentsHints,
-        rows: deck.agents.length,
+        zones: [deck.agents.length, deck.agents[sel] ? permissionOrder.length : 0],
       }
     case "runners":
       return {
@@ -285,38 +358,47 @@ function viewFor(
             runners={deck.runners}
             builds={deck.builds}
             selected={sel}
+            lowerSelected={lower}
             width={paneInnerWidth(width)}
             now={deck.now}
           />
         ),
         hints: runnersHints,
-        rows: deck.runners.length,
+        zones: [deck.runners.length, runnerChecks(deck.runners[sel])],
       }
     case "credentials":
       return {
         node: <CredentialsScreen credentials={deck.credentials} selected={sel} width={inner} now={deck.now} />,
         hints: credentialsHints,
-        rows: deck.credentials.length,
+        zones: [deck.credentials.length],
       }
     case "devices":
       return {
         node: <DevicesScreen devices={deck.devices} inventory={deck.deviceInventory} selected={sel} width={inner} />,
         hints: devicesHints,
-        rows: deck.devices.length,
+        zones: [deck.devices.length],
       }
     case "env":
       return {
         node: <EnvScreen env={deck.env} profiles={deck.profiles} profile={envProfile} selected={sel} width={inner} />,
         hints: envHints,
-        rows: envRows(deck.env, envProfile).length,
+        zones: [envRows(deck.env, envProfile).length],
       }
     case "config":
       return {
-        node: <ConfigScreen config={deck.config} selected={sel} width={inner} />,
+        node: <ConfigScreen config={deck.config} selected={sel} lowerSelected={lower} width={inner} />,
         hints: configHints,
-        rows: deck.config.filter((entry) => entry.scope !== "machine").length,
+        zones: [
+          deck.config.filter((entry) => entry.scope !== "machine").length,
+          deck.config.filter((entry) => entry.scope === "machine").length,
+        ],
       }
   }
+}
+
+/** An offline runner shows a message instead of checks, so there is nothing to move into. */
+function runnerChecks(runner: Deck["runners"][number] | undefined): number {
+  return runner?.online ? toolchainChecks(runner).length : 0
 }
 
 function selectedSession(deck: Deck, agentId: string) {
@@ -330,7 +412,7 @@ function selectedSession(deck: Deck, agentId: string) {
 function pageView(page: Page, deck: Deck, width: number, decisions: ReadonlyMap<string, ApprovalDecision>): View {
   const inner = Math.max(0, width < layout.compactBelow ? width - 8 : paneInnerWidth(width))
   if (page.kind === "newBuild") {
-    return { node: <NewBuildScreen deck={deck} state={page.state} width={inner} />, hints: newBuildHints, rows: 0 }
+    return { node: <NewBuildScreen deck={deck} state={page.state} width={inner} />, hints: newBuildHints, zones: [] }
   }
   if (page.kind === "releaseNotes") {
     const notes = deck.releaseNotes
@@ -349,19 +431,19 @@ function pageView(page: Page, deck: Deck, width: number, decisions: ReadonlyMap<
         />
       ),
       hints: releaseNotesHints,
-      rows: 0,
+      zones: [],
     }
   }
   if (page.kind === "publishBlocked") {
     return {
       node: <PublishBlockedScreen publish={page.publish} width={inner} />,
       hints: publishBlockedHints,
-      rows: 0,
+      zones: [],
     }
   }
   if (page.kind === "agentSession") {
     const agent = deck.agents.find((entry) => entry.id === page.agentId)
-    if (!agent) return { node: null, hints: [["esc", "Back"]], rows: 0 }
+    if (!agent) return { node: null, hints: [["esc", "Back"]], zones: [] }
     const session = deck.sessions.find((entry) => entry.agentId === agent.id && entry.id === page.sessionId)
     const build = session && deck.builds.find((entry) => entry.sessionId === session.id)
     const runner = deck.runners.find((entry) => entry.id === build?.runner)
@@ -382,23 +464,23 @@ function pageView(page: Page, deck: Deck, width: number, decisions: ReadonlyMap<
         />
       ),
       hints: agentSessionHints,
-      rows: 0,
+      zones: [],
     }
   }
   const build = deck.builds.find((b) => b.id === page.id)
-  if (!build) return { node: null, hints: [["esc", "Back"]], rows: 0 }
+  if (!build) return { node: null, hints: [["esc", "Back"]], zones: [] }
   const log = deck.logs[build.id] ?? []
   if (build.state === "failed") {
     return {
       node: <BuildFailedScreen build={build} log={log} width={inner} />,
       hints: buildFailedHints(lastGoodBuild(build, deck.builds)),
-      rows: 0,
+      zones: [],
     }
   }
   return {
     node: <BuildLogScreen build={build} log={log} now={deck.now} width={inner} />,
     hints: buildLogHints,
-    rows: 0,
+    zones: [],
   }
 }
 

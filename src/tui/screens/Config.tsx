@@ -33,13 +33,24 @@ const columns: Column<ConfigEntry>[] = [
 ]
 
 /** Doop frame 09 · Config. */
-export function ConfigScreen({ config, selected, width }: { config: ConfigEntry[]; selected: number; width: number }) {
+export function ConfigScreen({
+  config,
+  selected,
+  lowerSelected = -1,
+  width,
+}: {
+  config: ConfigEntry[]
+  selected: number
+  /** Selected machine setting while the cursor is in the lower pane, else -1 */
+  lowerSelected?: number
+  width: number
+}) {
   const project = config.filter((entry) => entry.scope !== "machine")
   const machine = config.filter((entry) => entry.scope === "machine")
 
   return (
     <>
-      <Pane title="Project · shipdeck.json" focused>
+      <Pane title="Project · shipdeck.json" focused zone={0}>
         <Table columns={columns} rows={project} selected={selected} width={width} nameColumn={0} showHeader={false} />
         <box height={1} flexShrink={0} />
         <text fg={color.faint} wrapMode="word" flexShrink={0}>
@@ -50,8 +61,15 @@ export function ConfigScreen({ config, selected, width }: { config: ConfigEntry[
           {" if present."}
         </text>
       </Pane>
-      <Pane title="This machine · ~/.config/shipdeck/config.json">
-        <Table columns={columns} rows={machine} width={width} showHeader={false} />
+      <Pane title="This machine · ~/.config/shipdeck/config.json" zone={1}>
+        <Table
+          columns={columns}
+          rows={machine}
+          selected={lowerSelected}
+          width={width}
+          nameColumn={0}
+          showHeader={false}
+        />
       </Pane>
     </>
   )

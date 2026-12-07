@@ -26,10 +26,29 @@ function agentState(agent: Agent) {
     : ({ state: "queued", label: "idle" } as const)
 }
 
-function PermissionRow({ permission, label, width }: { permission: Permission; label: string; width: number }) {
+/** Permission rows in cursor order: down the left column, then the right. */
+export const permissionOrder = permissionColumns.flat().map(([action]) => action)
+
+function PermissionRow({
+  permission,
+  label,
+  width,
+  selected = false,
+}: {
+  permission: Permission
+  label: string
+  width: number
+  selected?: boolean
+}) {
   const note = permissionLabels[permission]
   return (
-    <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
+    <box
+      flexDirection="row"
+      justifyContent="space-between"
+      height={1}
+      flexShrink={0}
+      backgroundColor={selected ? color.line : undefined}
+    >
       <Status
         state={permissionStates[permission]}
         glyph={permission === "never" ? "×" : undefined}
@@ -51,11 +70,14 @@ export function AgentsScreen({
   agents,
   approvals,
   selected,
+  lowerSelected = -1,
   width,
 }: {
   agents: Agent[]
   approvals: Approval[]
   selected: number
+  /** Selected permission (see permissionOrder) while the cursor is in the lower pane, else -1 */
+  lowerSelected?: number
   width: number
 }) {
   const agent = agents[selected]
@@ -81,11 +103,11 @@ export function AgentsScreen({
   const permissionWidth = sideBySide ? Math.floor((width - 2) / 2) : width
   return (
     <>
-      <Pane title={`Agents (${agents.length})`} focused>
+      <Pane title={`Agents (${agents.length})`} focused zone={0}>
         <Table columns={columns} rows={agents} width={width} selected={selected} cursorWidth={3} gap={1} />
       </Pane>
       {agent && (
-        <Pane title={`${agent.name} · what it may do`}>
+        <Pane title={`${agent.name} · what it may do`} zone={1}>
           <box flexDirection={sideBySide ? "row" : "column"} gap={sideBySide ? 2 : 0} flexShrink={0}>
             {permissionColumns.map((column) => (
               <box key={column[0][0]} width={permissionWidth} flexDirection="column" flexShrink={0}>
@@ -95,6 +117,7 @@ export function AgentsScreen({
                     permission={agent.permissions[action]}
                     label={label}
                     width={permissionWidth}
+                    selected={permissionOrder[lowerSelected] === action}
                   />
                 ))}
               </box>
