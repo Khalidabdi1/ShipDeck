@@ -16,7 +16,7 @@ on:
 
 permissions:
   contents: write # create the GitHub Release
-  id-token: write # npm provenance
+  id-token: write # npm Trusted Publishing (OIDC) and provenance
 
 concurrency:
   group: release
@@ -35,8 +35,10 @@ jobs:
           bun-version-file: .bun-version
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
+      # Trusted Publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest && npm --version
 
       - name: Check the tag matches package.json
         if: github.event_name == 'push'
@@ -66,10 +68,10 @@ jobs:
           ls -la dist/tarballs
 
       # Platform packages first, so the launcher never points at a version that isn't there yet.
+      # No token: each package trusts this workflow (release.yml, environment npm) on npmjs.com,
+      # and npm exchanges the job's OIDC token for a short-lived publish token.
       - name: Publish to npm
         if: env.DRY_RUN != 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for dir in dist/npm/shipdeck-cli-*/; do
             npm publish "$dir" --access public --provenance
