@@ -14,7 +14,8 @@ export const TARGETS: Target[] = [
   { pkg: "linux-arm64", bun: "bun-linux-arm64", os: "linux", cpu: "arm64", libc: "glibc" },
   { pkg: "linux-x64-musl", bun: "bun-linux-x64-musl", os: "linux", cpu: "x64", libc: "musl" },
   { pkg: "linux-arm64-musl", bun: "bun-linux-arm64-musl", os: "linux", cpu: "arm64", libc: "musl" },
-  { pkg: "win32-x64", bun: "bun-windows-x64", os: "win32", cpu: "x64" },
+  // npm's spam filter refuses the name shipdeck-cli-win32-x64, so Windows uses "windows".
+  { pkg: "windows-x64", bun: "bun-windows-x64", os: "win32", cpu: "x64" },
 ]
 
 export const LAUNCHER = "shipdeck-cli"

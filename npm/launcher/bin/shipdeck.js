@@ -15,7 +15,9 @@ function isMusl() {
   }
 }
 
-const suffix = `${process.platform}-${process.arch}${isMusl() ? "-musl" : ""}`
+// Windows is published as "windows-x64": npm refuses the name shipdeck-cli-win32-x64.
+const os = process.platform === "win32" ? "windows" : process.platform
+const suffix = `${os}-${process.arch}${isMusl() ? "-musl" : ""}`
 const pkg = `shipdeck-cli-${suffix}`
 const exe = process.platform === "win32" ? "shipdeck.exe" : "shipdeck"
 
