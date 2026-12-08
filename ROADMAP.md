@@ -77,7 +77,8 @@ account, using their own Mac or Linux machines.
 - [x] AGENTS.md for coding agents
 - [x] README with screenshots, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT
 - [x] Tested end to end on a real Expo app: iOS simulator build installed and launched, OTA update served to `curl`
-- [ ] Verified with real accounts: certificate generation, App Store Connect upload, Google Play upload
+- [x] Verified with a real Apple account: API key, certificate and App Store profile generation, signed `.ipa` export
+- [ ] Verified with real accounts: App Store Connect upload, Google Play upload
 - [ ] Verified on a real ssh runner and a local Android toolchain
 
 ## Later
