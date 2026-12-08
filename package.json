@@ -1,6 +1,6 @@
 {
   "name": "shipdeck-cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Self-hosted, open-source EAS for Expo: build, submit and ship over-the-air updates from your terminal.",
   "type": "module",
   "license": "MIT",

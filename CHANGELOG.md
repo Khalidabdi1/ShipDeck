@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.1.0] - 2026-12-08
+
+The first release: build, sign, submit and ship OTA updates for Expo apps from your terminal, with no account and no server.
+
 - Cache Gradle builds, CocoaPods sandboxes, and Xcode derived data on local runners. Show cache hits and estimated time saved in build logs, and inspect or clear local caches with `shipdeck cache`.
 - Check Java and the Android SDK before local Expo builds, and pass Android signing properties to Gradle through the environment. Document the Expo configuration for TestFlight and Google Play.
 

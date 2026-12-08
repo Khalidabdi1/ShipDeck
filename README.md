@@ -13,7 +13,7 @@ you control, with no ShipDeck account or hosted service.
 [![MIT licence](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm: shipdeck-cli](https://img.shields.io/badge/npm-shipdeck--cli-CB3837.svg)](https://www.npmjs.com/package/shipdeck-cli)
 
-**ShipDeck is pre-release. v0.1.0 is not published yet.** Run the demo from source to try it today.
+**ShipDeck v0.1.0 is the first release.** It supports Expo apps; other frameworks are planned for v0.2.0 (see the [roadmap](ROADMAP.md)).
 
 ## Screens
 
@@ -96,25 +96,25 @@ still in development. [Doop canvas](https://doop.design/c/IMu6-qZkbe)
 
 ## Quick start
 
-Use the Bun version in [`.bun-version`](.bun-version). Clone the repo and open the built-in demo.
+No Bun or Node version requirements: npm installs a prebuilt binary for your platform.
+
+```sh
+npx shipdeck-cli --demo        # try it on the built-in demo project
+npm install -g shipdeck-cli    # or install the `shipdeck` command
+```
+
+Then run `shipdeck` in your Expo project folder. On first run, ShipDeck offers to write a starter
+`shipdeck.json` or import your existing `eas.json`.
+
+### From source
+
+Use the Bun version in [`.bun-version`](.bun-version):
 
 ```sh
 git clone https://github.com/Khalidabdi1/ShipDeck.git
 cd ShipDeck
 bun install
 bun run dev -- --demo
-```
-
-To open your own Expo app today, run `bun run build` in the ShipDeck checkout. Then run the
-compiled binary at `dist/bin/shipdeck` (`shipdeck.exe` on Windows) from your Expo project directory.
-On first run, ShipDeck offers to write a starter configuration or import supported settings from
-your existing `eas.json`.
-
-Install from npm **once v0.1.0 is released**.
-
-```sh
-npm install -g shipdeck-cli
-shipdeck --demo
 ```
 
 ## Keys
