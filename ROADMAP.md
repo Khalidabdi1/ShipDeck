@@ -78,7 +78,8 @@ account, using their own Mac or Linux machines.
 - [x] README with screenshots, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT
 - [x] Tested end to end on a real Expo app: iOS simulator build installed and launched, OTA update served to `curl`
 - [x] Verified with a real Apple account: API key, certificate and App Store profile generation, signed `.ipa` export
-- [ ] Verified with real accounts: App Store Connect upload, Google Play upload
+- [x] Verified with a real Apple account: `shipdeck submit --to app-store` uploaded a build that Apple processed and listed in TestFlight
+- [ ] Verified with a real account: Google Play upload
 - [ ] Verified on a real ssh runner and a local Android toolchain
 
 ## Later
