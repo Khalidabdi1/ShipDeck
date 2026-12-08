@@ -93,7 +93,7 @@ test("plans simulator and archive/export commands and checks for Podfile", () =>
       "-scheme",
       "Harbor App",
       "-configuration",
-      "Debug",
+      "Release",
       "CURRENT_PROJECT_VERSION=11",
       "-sdk",
       "iphonesimulator",
@@ -102,7 +102,7 @@ test("plans simulator and archive/export commands and checks for Podfile", () =>
       "build",
     ],
     timeoutMs: 90 * 60_000,
-    artifactGlob: join(dir, "dd", "Build", "Products", "Debug-iphonesimulator", "*.app"),
+    artifactGlob: join(dir, "dd", "Build", "Products", "Release-iphonesimulator", "*.app"),
   })
   file(join(root, "ios", "Podfile"))
   const device = planBuild({ ...base, os: "ios", profile: { ...base.profile, ios: { scheme: "HarborRelease" } } })
@@ -283,7 +283,7 @@ test("packages a simulator app with ditto", async () => {
     spawn(argv) {
       if (argv[0] === "xcodebuild") {
         const dd = argv[argv.indexOf("-derivedDataPath") + 1] ?? ""
-        mkdirSync(join(dd, "Build", "Products", "Debug-iphonesimulator", "Harbor.app"), { recursive: true })
+        mkdirSync(join(dd, "Build", "Products", "Release-iphonesimulator", "Harbor.app"), { recursive: true })
       } else {
         expect(argv.slice(0, 4)).toEqual(["ditto", "-c", "-k", "--keepParent"])
         file(argv[5] ?? "", "zip")

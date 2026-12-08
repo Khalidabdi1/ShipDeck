@@ -64,7 +64,9 @@ export function planBuild({ root, project, profile, os, buildId }: BuildPlanOpti
     ? project.name
     : project.name.replace(/[^a-z0-9]/gi, "")
   const scheme = profile.ios?.scheme ?? workspaceName
-  const cfg = profile.ios?.configuration ?? (simulator ? "Debug" : "Release")
+  // Like EAS: Release (JS bundle embedded, runs on its own) unless this is a dev client, whose
+  // Debug build loads JS from a running Metro server.
+  const cfg = profile.ios?.configuration ?? (profile.devClient ? "Debug" : "Release")
   const xcode = [
     "xcodebuild",
     "-workspace",
