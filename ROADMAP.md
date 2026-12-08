@@ -9,8 +9,9 @@ The design for every screen is on the Doop canvas
 
 ## v0.1.0: first release
 
-The goal: one person can build, sign, submit and ship OTA updates for an Expo app with no Expo
-account, using their own Mac or Linux machines.
+The goal: one person can build, sign, submit and ship OTA updates for an **Expo** app with no Expo
+account, using their own Mac or Linux machines. v0.1.0 supports Expo projects only; other frameworks
+come in v0.2.0.
 
 ### Terminal UI
 
@@ -36,7 +37,8 @@ account, using their own Mac or Linux machines.
 - [x] Failure triage rules for common Android and iOS errors
 - [x] Local builds: `expo prebuild`, then `xcodebuild` archive/export or Gradle bundle/assemble
 - [x] ssh runners: sync the project with rsync, build remotely, stream the log back
-- [ ] Build caches (Gradle, CocoaPods, derived data) with hit/miss reporting
+- [x] Build caches (Gradle, CocoaPods, derived data) with hit/miss reporting
+- [x] Android release builds: Java and Android SDK preflight, signed `.aab`/`.apk` with the vault keystore, versionCode bump; tested end to end with a fake Gradle toolchain
 - [x] Auto-increment build numbers
 
 ### Credentials and env
@@ -52,7 +54,7 @@ account, using their own Mac or Linux machines.
 
 - [x] Release notes from conventional commits, counted against store limits
 - [x] Upload to App Store Connect / TestFlight
-- [x] Upload to Google Play (Android Publisher API, tracks)
+- [x] Upload to Google Play (Android Publisher API, tracks), configured in `shipdeck.json` (`submit.android`); tested against a fake API until a real account is available
 
 ### Over-the-air updates
 
@@ -79,22 +81,30 @@ account, using their own Mac or Linux machines.
 - [x] Tested end to end on a real Expo app: iOS simulator build installed and launched, OTA update served to `curl`
 - [x] Verified with a real Apple account: API key, certificate and App Store profile generation, signed `.ipa` export
 - [x] Verified with a real Apple account: `shipdeck submit --to app-store` uploaded a build that Apple processed and listed in TestFlight
-- [ ] Verified with a real account: Google Play upload
-- [ ] Verified on a real ssh runner and a local Android toolchain
 
-## Later
+## v0.2.0
 
-Planned, not scheduled. These came up during design and were left out to keep v0.1.0 small.
+Everything that didn't fit in v0.1.0.
 
+### Verification
+
+- [ ] Verified with a real Google Play account: upload to the internal track, then a staged rollout
+- [ ] Verified on a real Android toolchain (JDK 17 + Android SDK): signed `.aab` built locally
+- [ ] Verified on a real ssh runner
+
+### Features
+
+- **Xcode SDK check:** warn before an upload when the runner's Xcode is older than Apple's required
+  SDK (from April 2027, Apple requires the iOS 27 SDK / Xcode 27).
 - **Store listing metadata:** screenshots, descriptions and keywords for both stores, kept in the repo.
 - **Team vault:** share credentials with teammates, encrypted to each person's key.
 - **Monorepos:** switch between several Expo apps in one repository.
 - **More triage rules:** a community-maintained list of known build failures and their fixes.
 
-## More frameworks
+### More frameworks
 
-ShipDeck starts with Expo. The build, sign, submit and OTA steps are the same for other mobile
-stacks, so these are planned after v0.1.0. Each needs its own project detection, build plan and
+v0.1.0 is Expo only. The build, sign, submit and OTA steps are the same for other mobile
+stacks, so these come in v0.2.0. Each needs its own project detection, build plan and
 failure rules; signing, submit, runners, agents and the TUI are shared.
 
 - **[NitroUI](https://nitro-ui.com/):** Margelo's React + TypeScript framework for native iOS and
