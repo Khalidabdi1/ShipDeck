@@ -81,7 +81,16 @@ export const ShipdeckConfigSchema = z.object({
       webhook: z.string().optional(),
       events: z.array(z.enum(["build.finished", "build.failed", "update.published", "submit.finished"])).optional(),
     })
-    .optional(),
+    .optional()
+    .or(
+      z.array(
+        z.object({
+          url: z.string(),
+          kind: z.enum(["slack", "discord", "json"]).optional(),
+          events: z.array(z.enum(["build.ok", "build.failed", "update.published", "submit.done"])).optional(),
+        }),
+      ),
+    ),
   agents: z
     .object({
       defaults: z
