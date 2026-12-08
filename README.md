@@ -150,21 +150,38 @@ In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` 
 | `shipdeck env` | List, set, remove, or pull profile variables |
 | `shipdeck ci init` | Generate a GitHub Actions workflow for your runners |
 | `shipdeck status --json` | Read the current deck snapshot with vault values masked |
+| `shipdeck credentials` | Store App Store Connect and Google Play keys; generate iOS signing; import a keystore |
+| `shipdeck devices` | List and register iOS devices for ad-hoc builds |
+| `shipdeck submit --build latest --to app-store\|play` | Upload a build to TestFlight / the App Store or Google Play |
+| `shipdeck mcp` | MCP server for coding agents; store submits and production publishes wait for you |
+| `shipdeck agents` | Add, list or revoke agent tokens |
+| `shipdeck runners` | List and check ssh build machines |
 
-`shipdeck mcp` is planned for v0.1.0.
+### Store API keys
+
+Signing and store uploads need an App Store Connect API key and a Google Play service account key.
+[docs/API_KEYS.md](docs/API_KEYS.md) walks through creating each one and handing it to ShipDeck:
+
+```sh
+shipdeck credentials asc-key --key-id ABC123DEFG --issuer-id <issuer-id> --p8 AuthKey_ABC123DEFG.p8
+shipdeck credentials play-key --json-key play-service-account.json
+```
+
+Simulator builds and OTA updates need no keys.
 
 ## How it works
 
 - **Projects and builds.** ShipDeck opens a project from your filesystem with no ShipDeck account
   or central server. A local SQLite database stores build history and logs. Native builds run on
-  your machine. SSH runners are planned for v0.1.0.
+  your machine or on ssh runners listed in `shipdeck.json`.
 - **Credentials.** The local vault in `~/.shipdeck/vault` encrypts secrets with age and stores the
   key in the OS keychain when available. On a machine without a usable keychain, it can use a key
   supplied through the environment or a local file with restricted permissions.
 - **Over-the-air updates.** ShipDeck publishes an Expo export to a folder or S3-compatible storage
   and serves manifests and assets using the `expo-updates` v1 protocol, with optional code signing.
-- **Agents.** Scoped agent tokens and a human approval queue are planned for v0.1.0. Store
-  submissions and production publishes will always require human approval.
+- **Agents.** `shipdeck agents add <name>` prints a scoped token once; the agent connects with
+  `shipdeck mcp`. Each action is always, ask or never. Store submissions and production publishes
+  always wait for you to press `y` on the Agents screen.
 
 ## Configuration
 
@@ -215,12 +232,12 @@ and managed credentials. [Expo local build docs](https://docs.expo.dev/build-ref
 | --- | --- | --- |
 | Account | Expo login and an EAS project | No ShipDeck account or server |
 | Credentials | Managed credentials from EAS or a local `credentials.json` | Encrypted vault on your machine |
-| Where builds run | The machine running the command | Local builds and SSH runners on Mac or Linux are planned for v0.1.0 |
-| Store submit | EAS Submit runs on Expo's servers | Direct uploads to App Store Connect and Google Play are planned for v0.1.0 |
+| Where builds run | The machine running the command | This machine, or Mac and Linux machines over ssh |
+| Store submit | EAS Submit runs on Expo's servers | Uploads straight to App Store Connect and Google Play from your machine |
 | OTA updates | EAS Update is hosted by Expo | `shipdeck serve` serves updates from folder or S3-compatible storage |
-| History | Local builds stay off the EAS dashboard | Local build history and logs are implemented. Cache reporting is planned for v0.1.0 |
+| History | Local builds stay off the EAS dashboard | Every build is recorded with its log, triage and who started it |
 | Failed builds | Inspect the build log | Triage highlights common iOS and Android errors and suggests a likely fix |
-| AI agents | No built-in agent controls in the local build command | Scoped tokens and human approval for store submits and production publishes are planned for v0.1.0 |
+| AI agents | No built-in agent controls in the local build command | Scoped tokens; store submits and production publishes wait for your approval |
 
 [Doop comparison frame](.github/assets/screens/21-vs-eas-local.png)
 

@@ -34,41 +34,41 @@ account, using their own Mac or Linux machines.
 - [x] `shipdeck.json` with profiles and inheritance, and an `eas.json` importer
 - [x] Build history and logs in a local SQLite store
 - [x] Failure triage rules for common Android and iOS errors
-- [ ] Local builds: `expo prebuild`, then `xcodebuild` archive/export or Gradle bundle/assemble
-- [ ] ssh runners: sync the project with rsync, build remotely, stream the log back
+- [x] Local builds: `expo prebuild`, then `xcodebuild` archive/export or Gradle bundle/assemble
+- [x] ssh runners: sync the project with rsync, build remotely, stream the log back
 - [ ] Build caches (Gradle, CocoaPods, derived data) with hit/miss reporting
-- [ ] Auto-increment build numbers
+- [x] Auto-increment build numbers
 
 ### Credentials and env
 
 - [x] Encrypted vault (age) in `~/.shipdeck/vault`
 - [x] Vault key stored in the OS keychain (macOS Keychain, Linux Secret Service), as the design states
-- [ ] Generate and renew certificates and profiles through the App Store Connect API
-- [ ] Import an Android upload keystore
-- [ ] Register iOS devices for ad-hoc builds
-- [ ] Per-profile env variables, with secrets in the vault and `env pull`
+- [x] Generate and renew certificates and profiles through the App Store Connect API
+- [x] Import an Android upload keystore
+- [x] Register iOS devices for ad-hoc builds
+- [x] Per-profile env variables, with secrets in the vault and `env pull`
 
 ### Submit
 
 - [x] Release notes from conventional commits, counted against store limits
-- [ ] Upload to App Store Connect / TestFlight
-- [ ] Upload to Google Play (Android Publisher API, tracks)
+- [x] Upload to App Store Connect / TestFlight
+- [x] Upload to Google Play (Android Publisher API, tracks)
 
 ### Over-the-air updates
 
 - [x] Publish an `expo export` to a folder or S3-compatible storage
 - [x] `shipdeck serve`: the expo-updates v1 protocol with code signing
 - [x] Channels, per-device rollouts, adoption counts, and rollback that republishes
-- [ ] Native-change guard: block a publish when the fingerprint differs from the build's
-- [ ] `shipdeck update` and `shipdeck serve` commands wired into the CLI
+- [x] Native-change guard: block a publish when the fingerprint differs from the build's
+- [x] `shipdeck update` and `shipdeck serve` commands wired into the CLI
 
 ### Agents and automation
 
-- [ ] `shipdeck mcp`: an MCP server for coding agents, with scoped tokens
-- [ ] Permissions (always, ask, never) and an approval queue in the TUI
-- [ ] Slack / Discord webhooks for build and update events
-- [ ] `shipdeck ci init`: write a GitHub Actions workflow that runs ShipDeck on your runners
-- [ ] Headless commands for every action, with `--json` output
+- [x] `shipdeck mcp`: an MCP server for coding agents, with scoped tokens
+- [x] Permissions (always, ask, never) and an approval queue in the TUI
+- [x] Slack / Discord webhooks for build and update events
+- [x] `shipdeck ci init`: write a GitHub Actions workflow that runs ShipDeck on your runners
+- [x] Headless commands for every action, with `--json` output
 
 ### Project
 
@@ -76,7 +76,9 @@ account, using their own Mac or Linux machines.
 - [x] CI on Linux, macOS and Windows; a release workflow that only runs on a version tag
 - [x] AGENTS.md for coding agents
 - [x] README with screenshots, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT
-- [ ] Tested end to end on a real Expo app (Android locally; iOS on a Mac with Xcode)
+- [x] Tested end to end on a real Expo app: iOS simulator build installed and launched, OTA update served to `curl`
+- [ ] Verified with real accounts: certificate generation, App Store Connect upload, Google Play upload
+- [ ] Verified on a real ssh runner and a local Android toolchain
 
 ## Later
 
@@ -86,6 +88,23 @@ Planned, not scheduled. These came up during design and were left out to keep v0
 - **Team vault:** share credentials with teammates, encrypted to each person's key.
 - **Monorepos:** switch between several Expo apps in one repository.
 - **More triage rules:** a community-maintained list of known build failures and their fixes.
+
+## More frameworks
+
+ShipDeck starts with Expo. The build, sign, submit and OTA steps are the same for other mobile
+stacks, so these are planned after v0.1.0. Each needs its own project detection, build plan and
+failure rules; signing, submit, runners, agents and the TUI are shared.
+
+- **[NitroUI](https://nitro-ui.com/):** Margelo's React + TypeScript framework for native iOS and
+  Android apps, which uses its own renderer and Nitro Modules instead of React Native's.
+- **Expo Exact.**
+- **Flutter:** `flutter build ipa` / `flutter build appbundle`, Flutter version checks on runners.
+- **Kotlin (native Android):** Gradle projects without React Native, with the same keystore and
+  Play upload flow.
+- **Swift (native iOS):** Xcode projects and Swift packages, with the same certificates, profiles
+  and App Store Connect upload.
+
+OTA updates use the expo-updates protocol, so they stay Expo-only at first; the others ship through the stores.
 
 ## Have an idea?
 
