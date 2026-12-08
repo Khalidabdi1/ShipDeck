@@ -130,8 +130,13 @@ test("iOS renews after storing the new signing set and cleans temporary signing 
     attributes: { name: "Example", identifier: bundleId, platform: "IOS" },
   } as const
   const asc: Parameters<typeof generateDistribution>[0]["asc"] = {
-    findBundleId: async () => bundle,
-    createBundleId: async () => bundle,
+    findBundleId: async () => undefined,
+    createBundleId: async (name, identifier) => {
+      // Apple rejects punctuation in the App ID name, and the identifier comes second.
+      expect(name).toMatch(/^[A-Za-z0-9 ]+$/)
+      expect(identifier).toBe(bundleId)
+      return bundle
+    },
     createCertificate: async (csr, type) => {
       expect(csr).toBe("synthetic csr")
       return {
@@ -235,4 +240,10 @@ test("iOS renews after storing the new signing set and cleans temporary signing 
   expect(existsSync(profile)).toBe(false)
   expect(existsSync(installed.keychain)).toBe(false)
   expect(searchList).toEqual(["/original.keychain"])
+})
+
+test("App ID names use only the characters Apple accepts", async () => {
+  const { appIdName } = await import("../../src/core/credentials/ios")
+  expect(appIdName("dev.shipdeck.test")).toBe("ShipDeck dev shipdeck test")
+  expect(appIdName("com.my-app_x.Ios")).toMatch(/^[A-Za-z0-9 ]+$/)
 })

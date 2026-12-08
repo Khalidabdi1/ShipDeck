@@ -62,7 +62,7 @@ export async function generateDistribution({
   if (type === "IOS_APP_ADHOC" && !devices.length) {
     throw new Error("Register an iOS device with shipdeck devices add --name <name> --udid <udid> first.")
   }
-  const bundle = (await asc.findBundleId(bundleId)) ?? (await asc.createBundleId(bundleId, bundleId))
+  const bundle = (await asc.findBundleId(bundleId)) ?? (await asc.createBundleId(appIdName(bundleId), bundleId))
   const dir = mkdtempSync(join(tmpdir(), "shipdeck-ios-"))
   const name = randomUUID()
   let certificateId: string | undefined
@@ -104,18 +104,15 @@ export async function generateDistribution({
       ["openssl", "pkcs12", "-export", "-legacy", "-inkey", key, "-in", cert, "-out", p12, "-passout", "stdin"],
       { input: `${password}\n` },
     )
-    const reusable = (await asc.listProfiles(bundle.id)).find(
-      ({ attributes, relationships }) =>
-        attributes.profileType === type &&
-        attributes.profileState === "ACTIVE" &&
-        Boolean(attributes.profileContent) &&
-        Date.parse(attributes.expirationDate ?? "") > Date.now() &&
-        relationships?.certificates?.data?.some(({ id }) => id === certificateId),
+    // The certificate was created just now, so no existing profile can contain it.
+    const profile = await asc.createProfile(
+      appIdName(`${bundleId} ${name.slice(0, 8)}`),
+      type,
+      bundle.id,
+      [certificateId],
+      devices,
     )
-    const profile =
-      reusable ??
-      (await asc.createProfile(`ShipDeck ${bundleId} ${name.slice(0, 8)}`, type, bundle.id, [certificateId], devices))
-    if (!reusable) newProfileId = profile.id
+    newProfileId = profile.id
     const profileContent = profile.attributes.profileContent
     const profileExpiresAt = Date.parse(profile.attributes.expirationDate ?? "")
     if (!profileContent || !Number.isFinite(profileExpiresAt)) {
@@ -422,4 +419,9 @@ export async function exportIosSigning(vault: Vault, row: Credential) {
     "signing.password": set.password,
     "profile.mobileprovision": Buffer.from(set.profile, "base64"),
   }
+}
+
+/** Apple only accepts letters, digits and spaces in an App ID's name: "dev.shipdeck.app" → "ShipDeck dev shipdeck app". */
+export function appIdName(bundleId: string): string {
+  return `ShipDeck ${bundleId.replace(/[^a-z0-9 ]+/gi, " ")}`.replace(/\s+/g, " ").trim()
 }
