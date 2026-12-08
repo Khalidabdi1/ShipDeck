@@ -339,7 +339,7 @@ test("starts both platforms, shares the install, and resolves the generated work
       if (argv.includes("-exportArchive")) {
         const plist = argv[argv.indexOf("-exportOptionsPlist") + 1] ?? ""
         const exportDir = argv[argv.indexOf("-exportPath") + 1] ?? ""
-        expect(readFileSync(plist, "utf8")).toContain("<string>app-store</string>")
+        expect(readFileSync(plist, "utf8")).toContain("<string>app-store-connect</string>")
         expect(readFileSync(plist, "utf8")).toContain("<string>manual</string>")
         expect(readFileSync(plist, "utf8")).toContain(`<key>app.harbor</key><string>${profileUuid}</string>`)
         file(join(exportDir, "Harbor.ipa"), "ipa")

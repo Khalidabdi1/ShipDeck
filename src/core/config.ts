@@ -15,7 +15,7 @@ const profileSchema = z.object({
     .object({
       scheme: z.string().optional(),
       configuration: z.enum(["Release", "Debug"]).optional(),
-      exportMethod: z.enum(["app-store", "ad-hoc", "development", "enterprise"]).optional(),
+      exportMethod: z.enum(["app-store-connect", "app-store", "ad-hoc", "development", "enterprise"]).optional(),
       simulator: z.boolean().optional(),
     })
     .optional(),

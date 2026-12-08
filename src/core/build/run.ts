@@ -200,7 +200,7 @@ export function startBuild({
   const { project, profile, profileName, os } = options
   const root = resolve(options.root)
   const bundleId = project.iosBundleId ?? (project.androidPackage ? "" : project.bundleId)
-  const exportMethod = profile.ios?.exportMethod ?? (profile.distribution === "store" ? "app-store" : "ad-hoc")
+  const exportMethod = profile.ios?.exportMethod ?? (profile.distribution === "store" ? "app-store-connect" : "ad-hoc")
   const requiresIosSigning = os === "ios" && !profile.ios?.simulator && profile.distribution !== "simulator"
   const requiresAndroidSigning = os === "android" && profile.distribution !== "simulator"
   const iosKind = exportMethod === "development" ? "development" : exportMethod === "ad-hoc" ? "internal" : "store"
