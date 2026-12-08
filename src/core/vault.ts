@@ -139,6 +139,17 @@ async function loadOrCreateIdentity(store: KeyStore): Promise<string> {
   return identity
 }
 
+/** Read vault metadata without loading an identity or creating a vault. */
+export function vaultMetadata(dir: string): Pick<Vault, "list"> {
+  return {
+    list(scope) {
+      assertSafeName("scope", scope)
+      const path = join(dir, scope, "index.json")
+      return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as VaultEntryMeta[]) : []
+    },
+  }
+}
+
 export async function openVault(dir: string, keyStore?: KeyStore): Promise<Vault> {
   ensureDir(dir)
   const store = keyStore ?? (await defaultKeyStore(dir))
@@ -151,8 +162,7 @@ export async function openVault(dir: string, keyStore?: KeyStore): Promise<Vault
   }
   const indexPath = (scope: string) => join(scopeDir(scope), "index.json")
   const readIndex = (scope: string): VaultEntryMeta[] => {
-    const p = indexPath(scope)
-    return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as VaultEntryMeta[]) : []
+    return vaultMetadata(dir).list(scope)
   }
   const writeIndex = (scope: string, entries: VaultEntryMeta[]) => {
     writeFileSync(indexPath(scope), `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 })

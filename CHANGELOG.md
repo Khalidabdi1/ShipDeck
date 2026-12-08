@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Publish fingerprint-guarded Expo updates to a folder or S3, serve Expo manifests and assets, and change rollouts or roll back from the CLI and terminal UI. Successful local builds save a fingerprint when Expo's fingerprint tooling is installed.
+- Manage profile environment variables and vault-backed secrets with `shipdeck env` and the Env screen. Generate GitHub Actions workflows with `shipdeck ci init`, inspect a secret-free deck with `shipdeck status --json`, and configure webhooks for completed builds and OTA publishes.
+
 - Build Expo apps locally from the terminal UI or `shipdeck build` for iOS, Android, or both. Keep per-build artifacts and logs, inspect failures, retry or cancel from the deck, and apply profile build-number bumps to the native build.
 
 - Wire up terminal shortcuts for build triage, release notes, agent permissions, and other deck actions. Show timed footer feedback, keep demo changes in memory, and mask revealed environment values after ten seconds.

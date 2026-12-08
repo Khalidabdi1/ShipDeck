@@ -1,4 +1,5 @@
 import { TextAttributes } from "@opentui/core"
+import type { ReactNode } from "react"
 import type { EnvVar } from "../../core/model"
 import { type Column, Notice, Pane, Table } from "../components"
 import { ellipsize } from "../format"
@@ -6,22 +7,33 @@ import { color } from "../theme"
 
 const ALL_PROFILES = "all profiles"
 
+export function isSecretInProfile(entry: EnvVar, profile: string): boolean {
+  return entry.secretProfiles?.includes(profile) ?? (entry.secret && entry.values[profile] != null)
+}
+
 export function envRows(env: EnvVar[], profile: string | null): EnvVar[] {
   return env.filter((entry) =>
-    profile === null ? Object.values(entry.values).some((value) => value !== null) : entry.values[profile] != null,
+    profile === null
+      ? Object.values(entry.values).some((value) => value !== null) || Boolean(entry.secretProfiles?.length)
+      : entry.values[profile] != null || isSecretInProfile(entry, profile),
   )
 }
 
-function envValue(entry: EnvVar, profile: string | null, revealed: boolean): string {
-  const mask = (value: string) => {
-    if (revealed || !entry.secret) return value
-    return value.length > 4 ? `••••••••••••${value.slice(-4)}` : "••••••••••••"
+export type EnvReveal = { name: string; value?: string }
+
+function envValue(entry: EnvVar, profile: string | null, reveal: EnvReveal | undefined): string {
+  const display = (name: string, value: string | null) => {
+    if (!isSecretInProfile(entry, name)) return value ?? ""
+    if (reveal?.name === entry.name) return reveal.value ?? value ?? ""
+    return `••••••••••••${value && value.length > 4 ? value.slice(-4) : ""}`
   }
 
-  if (profile !== null) return mask(entry.values[profile] ?? "")
-  const values = Object.entries(entry.values).filter((pair): pair is [string, string] => pair[1] !== null)
-  if (values.every(([, value]) => value === values[0]?.[1])) return mask(values[0]?.[1] ?? "")
-  return values.map(([name, value]) => `${name}=${mask(value)}`).join(" · ")
+  if (profile !== null) return display(profile, entry.values[profile] ?? null)
+  const values = Object.entries(entry.values)
+    .filter(([name, value]) => value !== null || isSecretInProfile(entry, name))
+    .map(([name, value]) => [name, display(name, value)] as const)
+  if (values.every(([, value]) => value === values[0]?.[1])) return values[0]?.[1] ?? ""
+  return values.map(([name, value]) => `${name}=${value}`).join(" · ")
 }
 
 function envUsage(entry: EnvVar): string {
@@ -35,32 +47,35 @@ export function EnvScreen({
   profile,
   selected,
   revealed,
+  footer,
   width,
 }: {
   env: EnvVar[]
   profiles: string[]
   profile: string | null
   selected: number
-  revealed?: string
+  revealed?: EnvReveal
+  footer?: ReactNode
   width: number
 }) {
+  const secret = (entry: EnvVar) => (profile === null ? entry.secret : isSecretInProfile(entry, profile))
   const columns: Column<EnvVar>[] = [
     { header: "Name", width: 26, text: (entry) => entry.name },
     {
       header: "Value",
       width: 24,
-      text: (entry) => envValue(entry, profile, revealed === entry.name),
+      text: (entry) => envValue(entry, profile, revealed),
       render: (entry, _, width) => (
-        <text fg={entry.secret ? color.faint : color.ink} wrapMode="none">
-          {ellipsize(envValue(entry, profile, revealed === entry.name), width)}
+        <text fg={secret(entry) ? color.faint : color.ink} wrapMode="none">
+          {ellipsize(envValue(entry, profile, revealed), width)}
         </text>
       ),
     },
     {
       header: "Kind",
       width: 8,
-      text: (entry) => (entry.secret ? "secret" : "public"),
-      render: (entry) => <text fg={entry.secret ? color.warn : color.ok}>{entry.secret ? "secret" : "public"}</text>,
+      text: (entry) => (secret(entry) ? "secret" : "public"),
+      render: (entry) => <text fg={secret(entry) ? color.warn : color.ok}>{secret(entry) ? "secret" : "public"}</text>,
     },
     {
       header: "Used",
@@ -98,6 +113,7 @@ export function EnvScreen({
           nameColumn={0}
           gap={2}
         />
+        {footer}
       </Pane>
       <Pane title="Heads up">
         <Notice

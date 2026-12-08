@@ -3,6 +3,7 @@ import pkg from "../../package.json" with { type: "json" }
 import type { RunningBuild } from "../core/build/run"
 import type { AppProps } from "../tui/app/App"
 import { BUILD_USAGE, buildCommand } from "./build"
+import { PROJECT_USAGE, projectCommand } from "./projectCommands"
 
 export const VERSION: string = pkg.version
 
@@ -14,10 +15,14 @@ export async function run(argv: string[]): Promise<number> {
   }
   if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     console.log("shipdeck: self-hosted EAS for Expo. Run `shipdeck` in an Expo project to open the deck.")
-    console.log(BUILD_USAGE)
+    console.log(
+      [BUILD_USAGE, ...Object.values(PROJECT_USAGE).flat(), "shipdeck --demo", "shipdeck --version"].join("\n"),
+    )
     return 0
   }
   if (cmd === "build") return buildCommand(argv.slice(1))
+  if (cmd === "update" || cmd === "env" || cmd === "ci" || cmd === "serve" || cmd === "status")
+    return projectCommand(cmd, argv.slice(1))
   if (cmd === "--demo") {
     const { demoDeck } = await import("../core/demo")
     const { openDeck } = await import("../tui/run")
@@ -42,15 +47,21 @@ async function openProject(cwd: string): Promise<number> {
   const { defaultConfig, resolveProfile, writeConfig } = await import("../core/config")
   const { openStore } = await import("../core/store")
   const { openDeck } = await import("../tui/run")
+  const { openUpdateStore, publishProjectUpdate, projectUpdateStorage, localPublisher } = await import(
+    "../core/updates/workflow"
+  )
+  const { rollback, setRollout } = await import("../core/updates/publish")
+  const { deleteEnv, pullEnv, resolveProjectEnv, revealEnv, setEnv, buildSecrets } = await import("../core/env")
+  const updateStore = openUpdateStore(root)
   const store = openStore()
   const active = new Map<number, RunningBuild>()
   let closing = false
   try {
-    const deck = await loadDeck({ cwd: root, store })
+    const deck = await loadDeck({ cwd: root, store, updateStore })
     let snapshot = deck
     const onReload = async (buildsOnly?: boolean) => {
       if (!buildsOnly) {
-        snapshot = await loadDeck({ cwd: root, store })
+        snapshot = await loadDeck({ cwd: root, store, updateStore })
         return snapshot
       }
       const builds = store.listBuilds()
@@ -75,7 +86,8 @@ async function openProject(cwd: string): Promise<number> {
         project,
         profileName: choice.profile,
         profile,
-        secrets: await (await import("../core/env")).buildSecrets(root, config, choice.profile),
+        secrets: await buildSecrets(root, config, choice.profile),
+        notify: config.notify,
         runner,
         by: { kind: "human", name: "you" },
       }
@@ -95,10 +107,41 @@ async function openProject(cwd: string): Promise<number> {
     const readBuildLog = (id: number, full: boolean) => (full ? store.readLog(id) : store.tailLog(id, 400))
     const onPauseAgent = (id: string, paused: boolean) => store.updateAgent(id, { paused })
     // openDeck forwards its options to App.
-    const buildActions = { onReload, onPauseAgent, readBuildLog, onStartBuild, onCancelBuild }
+    const actions: Omit<AppProps, "deck"> = {
+      onReload,
+      onPauseAgent,
+      readBuildLog,
+      onStartBuild,
+      onCancelBuild,
+      onSetEnv: async (profile, name, value, secret) => {
+        const { config } = await loadConfig(root)
+        await setEnv({ root, config, profile, name, value, secret })
+      },
+      onDeleteEnv: async (profile, name) => {
+        const { config } = await loadConfig(root)
+        await deleteEnv({ root, config, profile, name })
+      },
+      onPullEnv: async (profile) => {
+        const { config } = await loadConfig(root)
+        return pullEnv(root, profile, await resolveProjectEnv(root, config, profile))
+      },
+      onRevealEnv: async (profile, name) => {
+        const { config } = await loadConfig(root)
+        return revealEnv(root, config, profile, name)
+      },
+      onPublishUpdate: async (channel) => {
+        const { config } = await loadConfig(root)
+        return publishProjectUpdate({ root, config, store: updateStore, buildStore: store, channel })
+      },
+      onUpdateRollout: async (channel, percent) => setRollout(updateStore, channel, percent),
+      onRollbackUpdate: async (channel) => {
+        const { config } = await loadConfig(root)
+        return rollback(updateStore, await projectUpdateStorage(root, config.updates), channel, { by: localPublisher })
+      },
+    }
     const firstRun = deck.config.every((entry) => entry.source !== "shipdeck.json")
     if (!firstRun) {
-      await openDeck(deck, buildActions)
+      await openDeck(deck, actions)
       return 0
     }
 
@@ -118,7 +161,7 @@ async function openProject(cwd: string): Promise<number> {
     }
     await openDeck(deck, {
       firstRun,
-      ...buildActions,
+      ...actions,
       onFirstRunContinue: async (choice) => {
         const config =
           choice === "import"
@@ -136,5 +179,6 @@ async function openProject(cwd: string): Promise<number> {
     for (const handle of active.values()) handle.cancel()
     await Promise.allSettled([...active.values()].map(({ done }) => done))
     store.close()
+    updateStore.close()
   }
 }

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
-import type { BlockedPublish } from "../model"
+import type { BlockedPublish, Os } from "../model"
 
 // Expo can return raw configuration in "contents". Keep only diff metadata on disk.
 const hashedPath = {
@@ -24,6 +24,7 @@ const sourceSchema = z.discriminatedUnion("type", [
 const fingerprintSchema = z.object({ hash: z.string().min(1), sources: z.array(sourceSchema) })
 const baselineSchema = z.object({
   buildNumber: z.number().int(),
+  platform: z.enum(["ios", "android"]).optional(),
   fingerprint: z.string().min(1),
   sources: z.array(sourceSchema).optional(),
 })
@@ -36,6 +37,7 @@ type SpawnFingerprint = (
   argv: string[],
   options: {
     cwd: string
+    env?: Record<string, string | undefined>
     stdin: "ignore"
     stdout: "pipe"
     stderr: "ignore"
@@ -44,20 +46,32 @@ type SpawnFingerprint = (
   },
 ) => { stdout: ReadableStream<Uint8Array>; exited: Promise<number> }
 
+function fingerprintExecutable(root: string): string | undefined {
+  const bin = resolve(root, "node_modules", ".bin")
+  const suffix = process.platform === "win32" ? ".cmd" : ""
+  return ["fingerprint", "expo-fingerprint"].map((name) => join(bin, name + suffix)).find((path) => existsSync(path))
+}
+
+export function hasFingerprintTool(root: string): boolean {
+  return Boolean(
+    fingerprintExecutable(root) || existsSync(join(root, "node_modules", "@expo", "fingerprint", "package.json")),
+  )
+}
+
 /** Use the project's Expo version so the guard compares hashes from the same toolchain. */
 export async function projectFingerprint(
   root: string,
   spawn: SpawnFingerprint = (argv, options) => Bun.spawn(argv, options),
+  { env, platform }: { env?: Record<string, string | undefined>; platform?: Os } = {},
 ): Promise<ProjectFingerprint> {
-  const bin = resolve(root, "node_modules", ".bin")
-  const suffix = process.platform === "win32" ? ".cmd" : ""
-  const executable = ["fingerprint", "expo-fingerprint"]
-    .map((name) => join(bin, name + suffix))
-    .find((path) => existsSync(path))
+  const executable = fingerprintExecutable(root)
   if (!executable) throw new Error("Install project dependencies to run the Expo fingerprint command.")
+  const argv = [executable, "fingerprint:generate"]
+  if (platform) argv.push("--platform", platform)
 
-  const child = spawn([executable, "fingerprint:generate"], {
+  const child = spawn(argv, {
     cwd: root,
+    env,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",

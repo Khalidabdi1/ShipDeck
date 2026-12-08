@@ -4,8 +4,9 @@ import { type ReactNode, useEffect, useRef, useState } from "react"
 import { ZodError } from "zod"
 import { readConfig } from "../../core/config"
 import { probeLocalRunner } from "../../core/deck"
-import type { Agent, Build, Deck, LogLine } from "../../core/model"
+import type { Agent, Build, Deck, LogLine, Update } from "../../core/model"
 import { pickedByDefault, storeText } from "../../core/releasenotes"
+import type { PublishResult } from "../../core/updates/workflow"
 import { copyToClipboard } from "../clipboard"
 import { type Focus, FocusContext, stepCursor } from "../focus"
 import { buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
@@ -17,7 +18,7 @@ import { BuildsScreen, buildsHints } from "../screens/Builds"
 import { ConfigScreen, configHints } from "../screens/Config"
 import { CredentialsScreen, credentialsHints } from "../screens/Credentials"
 import { DevicesScreen, devicesHints } from "../screens/Devices"
-import { EnvScreen, envHints, envRows } from "../screens/Env"
+import { type EnvReveal, EnvScreen, envHints, envRows, isSecretInProfile } from "../screens/Env"
 import { type FirstRunChoice, FirstRunScreen, firstRunHints, setupOptions } from "../screens/FirstRun"
 import { KeysOverlay, keysOverlayHints } from "../screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../screens/NewBuild"
@@ -27,8 +28,8 @@ import { ReleaseNotesScreen, releaseNotesHints } from "../screens/ReleaseNotes"
 import { RunnersScreen, runnersHints, toolchainChecks } from "../screens/Runners"
 import { activeSubmissionCount, SubmitScreen, submitHints } from "../screens/Submit"
 import { channelHistory, UpdatesScreen, updatesHints } from "../screens/Updates"
-import { layout } from "../theme"
-import { nextChoice, permissionAfter, sectionAction, startBuild, unavailable } from "./actions"
+import { color, layout } from "../theme"
+import { nextChoice, permissionAfter, rolloutAfter, sectionAction, startBuild, unavailable } from "./actions"
 import { CompactShell } from "./CompactShell"
 import { type Flash, type Hint, Shell, type ShellProps } from "./Shell"
 import { SECTIONS, type SectionId, sectionByKey } from "./sections"
@@ -41,6 +42,13 @@ export interface AppProps {
   onReload?: (buildsOnly?: boolean) => Promise<Deck>
   onStartBuild?: (choice: NewBuildState) => Promise<void> | Promise<readonly Build[] | undefined>
   onCancelBuild?: (id: number) => boolean
+  onSetEnv?: (profile: string, name: string, value: string, secret: boolean) => Promise<void>
+  onDeleteEnv?: (profile: string, name: string) => Promise<void>
+  onPullEnv?: (profile: string) => Promise<string>
+  onRevealEnv?: (profile: string, name: string) => Promise<string | undefined>
+  onPublishUpdate?: (channel: string) => Promise<PublishResult>
+  onUpdateRollout?: (channel: string, percent: number) => Promise<void>
+  onRollbackUpdate?: (channel: string) => Promise<Update>
   onPauseAgent?: (agentId: string, paused: boolean) => Agent | undefined
   readBuildLog?: (id: number, full: boolean) => LogLine[]
   schedule?: typeof scheduleTimeout
@@ -85,6 +93,13 @@ function scheduleTimeout(callback: () => void, ms: number): () => void {
   return () => clearTimeout(id)
 }
 
+type EnvDraft = { profile: string; name: string; value: string; secret: boolean; field: "name" | "value" }
+
+function printable(char: string): boolean {
+  const code = char.charCodeAt(0)
+  return code >= 32 && (code < 127 || code >= 160)
+}
+
 const HOME: Cursor = { top: 0, zone: 0, lower: 0 }
 
 /** The interactive deck: sidebar navigation, per-section cursor, and the screen for each section. */
@@ -98,6 +113,13 @@ export function App({
   onStartBuild,
   onCancelBuild,
   onPauseAgent,
+  onSetEnv,
+  onDeleteEnv,
+  onPullEnv,
+  onRevealEnv,
+  onPublishUpdate,
+  onUpdateRollout,
+  onRollbackUpdate,
   readBuildLog,
   schedule = scheduleTimeout,
 }: AppProps) {
@@ -119,7 +141,9 @@ export function App({
   const [page, setPage] = useState<Page | null>(null)
   const [showKeys, setShowKeys] = useState(false)
   const [flash, setFlash] = useState<Flash & { revokeAgentId?: string }>()
-  const [reveal, setReveal] = useState<{ name: string }>()
+  const [reveal, setReveal] = useState<EnvReveal>()
+  const [envDraft, setEnvDraft] = useState<EnvDraft>()
+  const changingProject = useRef(false)
   const keyCount = useRef(0)
   const editing = useRef(false)
   const startingBuild = useRef(false)
@@ -196,6 +220,26 @@ export function App({
     void work().then((result) => {
       if (at === keyCount.current) setFlash(result)
     })
+  }
+
+  const runProjectAction = (work: () => Promise<Flash>) => {
+    if (changingProject.current) return report("info", "A project action is already running")
+    changingProject.current = true
+    const at = keyCount.current
+    void work()
+      .then(
+        (result) => {
+          if (at === keyCount.current) setFlash(result)
+        },
+        (error: unknown) => report("err", error instanceof Error ? error.message : "Project action failed"),
+      )
+      .finally(() => {
+        changingProject.current = false
+      })
+  }
+
+  const refreshProject = async () => {
+    if (onReload) setConfiguredDeck(await onReload())
   }
 
   const startLocalBuild = async (choice: NewBuildState) => {
@@ -307,20 +351,104 @@ export function App({
       ? pending.find((approval) => approval.agentId === page.agentId && approval.sessionId === page.sessionId)
       : undefined
   const currentAgent = deck.agents.find((agent) => agent.id === agentId)
+  const envFooter = envDraft && (
+    <box flexDirection="row" gap={1} height={1} flexShrink={0}>
+      <text fg={color.muted}>
+        {envDraft.field === "name" ? "Name" : `${envDraft.name} · ${envDraft.secret ? "secret" : "public"}`}
+      </text>
+      <input
+        key={envDraft.field}
+        focused
+        flexGrow={1}
+        focusedBackgroundColor={color.line}
+        focusedTextColor={color.ink}
+        cursorColor={color.accent}
+        value={
+          envDraft.field === "name"
+            ? envDraft.name
+            : envDraft.secret
+              ? "•".repeat([...envDraft.value].length)
+              : envDraft.value
+        }
+        onInput={(value) => {
+          if (envDraft.field === "name") setEnvDraft({ ...envDraft, name: value })
+          else if (!envDraft.secret) setEnvDraft({ ...envDraft, value })
+        }}
+        onPaste={(event) => {
+          if (envDraft.field !== "value" || !envDraft.secret) return
+          event.preventDefault()
+          const value = [...new TextDecoder().decode(event.bytes)].filter(printable).join("")
+          setEnvDraft({ ...envDraft, value: envDraft.value + value })
+        }}
+      />
+      <text fg={color.faint}>
+        {envDraft.field === "value" ? "tab Kind · enter Save · esc Cancel" : "enter Next · esc Cancel"}
+      </text>
+    </box>
+  )
   const view = page
     ? pageView(page, deck, width, height, decisions, !showKeys)
-    : viewFor(section, deck, sel, lower, width, envProfile, pending, region === "content" ? reveal?.name : undefined)
+    : viewFor(
+        section,
+        deck,
+        sel,
+        lower,
+        width,
+        envProfile,
+        pending,
+        region === "content" && !showKeys ? reveal : undefined,
+        envFooter,
+      )
 
   useKeyboard((key) => {
     if (editing.current) return
     keyCount.current += 1
     setFlash(undefined)
     const name = key.sequence === "%" || (key.shift && key.name === "5") ? "%" : key.name
+    const enter = key.name === "return" || key.name === "enter"
+    if (envDraft) {
+      const { profile, field, name, value, secret } = envDraft
+      if (key.name === "escape" || (key.ctrl && key.name === "c")) {
+        key.preventDefault()
+        return setEnvDraft(undefined)
+      }
+      if (enter) {
+        key.preventDefault()
+        if (field === "name") {
+          if (!/^[A-Z_][A-Z0-9_]*$/.test(name)) return report("warn", "Use uppercase letters, digits, and underscores")
+          return setEnvDraft({ ...envDraft, field: "value" })
+        }
+        if (!onSetEnv) return
+        setEnvDraft(undefined)
+        return runProjectAction(async () => {
+          try {
+            await onSetEnv(profile, name, value, secret)
+          } catch {
+            return { tone: "err", text: `Could not save ${name}` }
+          }
+          await refreshProject()
+          return { tone: "ok", text: `Saved ${name} for ${profile}` }
+        })
+      }
+      if (key.name === "tab") {
+        key.preventDefault()
+        if (field !== "value") return
+        if (name.startsWith("EXPO_PUBLIC_")) return report("warn", "EXPO_PUBLIC_* variables cannot be secret")
+        return setEnvDraft({ ...envDraft, secret: !secret, value: secret ? "" : value })
+      }
+      if (field === "value" && secret) {
+        key.preventDefault()
+        if (key.name === "backspace") setEnvDraft({ ...envDraft, value: [...value].slice(0, -1).join("") })
+        else if (!key.ctrl && !key.meta && !key.option && key.sequence && [...key.sequence].every(printable))
+          setEnvDraft({ ...envDraft, value: value + key.sequence })
+      }
+      return
+    }
     if (key.name === "q" || (key.ctrl && key.name === "c")) {
+      if (changingProject.current) return report("info", "Wait for the current project action to finish")
       renderer.destroy()
       return
     }
-    const enter = key.name === "return" || key.name === "enter"
     if (inSetup) {
       if (setupBusy) return
       if (key.name === "up" || key.name === "down") {
@@ -660,8 +788,41 @@ export function App({
         language: notes?.language ?? "en-US",
       })
     }
-    if (section === "updates" && name === "p" && deck.pendingPublish) {
+    if (section === "updates" && name === "p" && deck.demo && deck.pendingPublish) {
       return setPage({ kind: "publishBlocked", publish: deck.pendingPublish })
+    }
+    if (section === "updates" && !deck.demo) {
+      const channel = deck.channels[sel]
+      if (name === "p" && onPublishUpdate) {
+        if (!channel) return report("info", "Publish the first update for a channel with shipdeck update")
+        return runProjectAction(async () => {
+          const at = keyCount.current
+          const result = await onPublishUpdate(channel.name)
+          if ("blocked" in result) {
+            if (at === keyCount.current) setPage({ kind: "publishBlocked", publish: result.blocked })
+            return { tone: "warn", text: `Publish blocked for ${channel.name}` }
+          }
+          await refreshProject()
+          return { tone: "ok", text: `Published to ${channel.name}` }
+        })
+      }
+      if (name === "%" && onUpdateRollout) {
+        if (!channel) return report("info", "No channel selected")
+        const percent = rolloutAfter(channel.rolloutPercent)
+        return runProjectAction(async () => {
+          await onUpdateRollout(channel.name, percent)
+          await refreshProject()
+          return { tone: "ok", text: `Set ${channel.name} rollout to ${percent}%` }
+        })
+      }
+      if (name === "b" && onRollbackUpdate) {
+        if (!channel) return report("info", "No channel selected")
+        return runProjectAction(async () => {
+          const update = await onRollbackUpdate(channel.name)
+          await refreshProject()
+          return { tone: "ok", text: `Rolled back ${channel.name} (${update.id})` }
+        })
+      }
     }
     if (section === "builds") {
       if (name === "n") return newBuild()
@@ -691,18 +852,69 @@ export function App({
         })
       }
     }
-    if (section === "env" && (name === "v" || (name === "x" && deck.demo))) {
+    if (section === "env") {
       const entry = envRows(deck.env, envProfile)[sel]
-      if (!entry) return report("info", "No environment variable selected")
       if (name === "v") {
+        if (!entry) return report("info", "No environment variable selected")
         if (region !== "content") return report("info", "Focus the Env list to reveal a value")
-        setReveal({ name: entry.name })
-        return report("info", "Value revealed for 10 seconds")
+        if (deck.demo) {
+          setReveal({ name: entry.name })
+          return report("info", "Value revealed for 10 seconds")
+        }
+        if (!envProfile) return report("info", "Select a profile to reveal a value")
+        if (!onRevealEnv || !isSecretInProfile(entry, envProfile)) return report("info", "No secret selected")
+        setReveal(undefined)
+        return runAsyncAction(async () => {
+          const at = keyCount.current
+          try {
+            const value = await onRevealEnv(envProfile, entry.name)
+            if (value === undefined) return { tone: "info", text: "No secret selected" }
+            if (at === keyCount.current) setReveal({ name: entry.name, value })
+            return { tone: "info", text: "Value revealed for 10 seconds" }
+          } catch {
+            return { tone: "err", text: "Could not reveal the secret" }
+          }
+        })
       }
-      const env = deck.env.filter((variable) => variable !== entry)
-      changeDeck({ env })
-      setCursor({ ...HOME, top: Math.max(0, Math.min(sel, envRows(env, envProfile).length - 1)) })
-      return demoResult(`Deleted ${entry.name}`)
+      if (name === "x" && deck.demo) {
+        if (!entry) return report("info", "No environment variable selected")
+        const env = deck.env.filter((variable) => variable !== entry)
+        changeDeck({ env })
+        setCursor({ ...HOME, top: Math.max(0, Math.min(sel, envRows(env, envProfile).length - 1)) })
+        return demoResult(`Deleted ${entry.name}`)
+      }
+      if (
+        !deck.demo &&
+        ((onSetEnv && (name === "a" || enter)) || (onDeleteEnv && name === "x") || (onPullEnv && name === "p"))
+      ) {
+        if (region !== "content") return report("info", "Focus the Env list first")
+        if (!envProfile) return report("info", "Select an Env profile first")
+        setReveal(undefined)
+        if (name === "p" && onPullEnv)
+          return runProjectAction(async () => {
+            await onPullEnv(envProfile)
+            return { tone: "ok", text: `Wrote .env.${envProfile}` }
+          })
+        if (name === "a") return setEnvDraft({ profile: envProfile, name: "", value: "", secret: false, field: "name" })
+        if (!entry) return report("info", "No environment variable selected")
+        if (enter) {
+          const secret = isSecretInProfile(entry, envProfile)
+          return setEnvDraft({
+            profile: envProfile,
+            name: entry.name,
+            value: secret ? "" : (entry.values[envProfile] ?? ""),
+            secret,
+            field: "value",
+          })
+        }
+        if (onDeleteEnv)
+          return runProjectAction(async () => {
+            await onDeleteEnv(envProfile, entry.name)
+            await refreshProject()
+            setCursor(HOME)
+            return { tone: "ok", text: `Deleted ${entry.name} from ${envProfile}` }
+          })
+      }
     }
     if (section === "runners" && name === "c" && !deck.demo) {
       const local = probeLocalRunner()
@@ -797,7 +1009,8 @@ export function sidebarCounts(deck: Deck): ShellProps["counts"] {
   if (online) counts.runners = online
   if (deck.credentials.some((credential) => credential.state !== "ok")) counts.credentials = "!"
   const env = deck.env.reduce(
-    (sum, entry) => sum + Object.values(entry.values).filter((value) => value !== null).length,
+    (sum, entry) =>
+      sum + Object.values(entry.values).filter((value) => value !== null).length + (entry.secretProfiles?.length ?? 0),
     0,
   )
   if (env) counts.env = env
@@ -814,7 +1027,8 @@ function viewFor(
   width: number,
   envProfile: string | null,
   pending: Deck["approvals"],
-  revealed?: string,
+  revealed?: EnvReveal,
+  envFooter?: ReactNode,
 ): View {
   const inner = Math.max(0, width < layout.compactBelow ? width - 8 : paneInnerWidth(width))
   switch (section) {
@@ -901,6 +1115,7 @@ function viewFor(
             selected={sel}
             width={inner}
             revealed={revealed}
+            footer={envFooter}
           />
         ),
         hints: envHints,

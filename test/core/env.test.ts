@@ -35,6 +35,7 @@ test("stores profile public values in config and keeps secret values masked", as
     name: "_TOKEN",
     values: { base: null, preview: null, production: null },
     secret: true,
+    secretProfiles: ["base", "preview", "production"],
     used: "build",
   })
   expect(listEnv(root, config, vault)).toContainEqual({

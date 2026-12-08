@@ -14,6 +14,7 @@ interface UpdatesHandlerOptions {
   store: Store
   storage: UpdateStorage
   signingKey?: UpdatesSigningKey
+  basePath?: string
 }
 
 /** Load the RSA private key identified by the project's updates.codeSigning.keyId. */
@@ -92,11 +93,12 @@ async function readAsset(storage: UpdateStorage, key: string) {
 }
 
 /** Serve Expo protocol v1 manifests, directives, and immutable update assets. */
-export function createUpdatesHandler({ store, storage, signingKey }: UpdatesHandlerOptions) {
+export function createUpdatesHandler({ store, storage, signingKey, basePath }: UpdatesHandlerOptions) {
   const signer = signingKey && createSigner(signingKey)
 
   return async (req: Request): Promise<Response> => {
-    const path = new URL(req.url).pathname
+    const pathname = new URL(req.url).pathname
+    const path = basePath && pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length) : pathname
     const asset = /^\/assets\/[a-f0-9]{64}$/.test(path)
     if (!asset && path !== "/manifest" && path !== "/api/manifest") return new Response(null, { status: 404 })
     if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } })
@@ -125,11 +127,14 @@ export function createUpdatesHandler({ store, storage, signingKey }: UpdatesHand
     const channel = store.listChannels().find(({ name }) => name === channelName)
     if (!channel?.updateId) return unavailable()
     const matches = (update: Update) => update.runtimeVersion === runtime && update.platforms.includes(platform)
-    const head = store.listUpdates().find(({ id }) => id === channel.updateId)
-    if (!head || !matches(head)) return unavailable()
+    const active = store.listUpdates().find(({ id }) => id === channel.updateId)
+    if (!active) return unavailable()
+    const head = matches(active) ? active : previousUpdate(store, active, matches)
+    if (!head) return unavailable()
 
     const deviceId = req.headers.get("eas-client-id")
-    const update = inRollout(deviceId, head.id, channel.rolloutPercent) ? head : previousUpdate(store, head, matches)
+    const percent = head === active ? channel.rolloutPercent : head.rolloutPercent
+    const update = inRollout(deviceId, head.id, percent) ? head : previousUpdate(store, head, matches)
     if (!update) return unavailable()
     const stored = await storage.get(manifestKey(update.id))
     if (!stored) return unavailable()
@@ -146,6 +151,6 @@ export function createUpdatesHandler({ store, storage, signingKey }: UpdatesHand
 }
 
 /** Start the Expo Updates HTTP server. */
-export function serveUpdates({ port, ...options }: UpdatesHandlerOptions & { port: number }) {
-  return Bun.serve({ port, fetch: createUpdatesHandler(options) })
+export function serveUpdates({ port, host, ...options }: UpdatesHandlerOptions & { port: number; host?: string }) {
+  return Bun.serve({ port, hostname: host, fetch: createUpdatesHandler(options) })
 }

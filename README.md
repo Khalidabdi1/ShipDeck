@@ -141,26 +141,28 @@ In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` 
 | `shipdeck` | Open the terminal UI in an Expo project |
 | `shipdeck --demo` | Open the built-in demo |
 | `shipdeck --version` | Print the version |
-| `shipdeck --help` | Show how to start ShipDeck |
+| `shipdeck --help` | Show available commands |
+| `shipdeck build -p ios\|android\|all --profile <name>` | Run a local native build |
+| `shipdeck update --channel <name>` | Publish a fingerprint-guarded Expo update |
+| `shipdeck update rollback --channel <name>` | Restore the previous compatible update |
+| `shipdeck update rollout --channel <name> <percent>` | Change the rollout percentage |
+| `shipdeck serve` | Serve updates from your own storage |
+| `shipdeck env` | List, set, remove, or pull profile variables |
+| `shipdeck ci init` | Generate a GitHub Actions workflow for your runners |
+| `shipdeck status --json` | Read the current deck snapshot with vault values masked |
 
-### Coming in v0.1.0
-
-- `shipdeck update` to manage over-the-air updates.
-- `shipdeck serve` to serve updates from your own storage.
-- `shipdeck mcp` to connect coding agents with scoped tokens.
-- `shipdeck ci init` to generate a GitHub Actions workflow for your runners.
+`shipdeck mcp` is planned for v0.1.0.
 
 ## How it works
 
 - **Projects and builds.** ShipDeck opens a project from your filesystem with no ShipDeck account
-  or central server. A local SQLite database stores build history and logs. Running native builds
-  on your machine or an SSH runner is planned for v0.1.0.
+  or central server. A local SQLite database stores build history and logs. Native builds run on
+  your machine. SSH runners are planned for v0.1.0.
 - **Credentials.** The local vault in `~/.shipdeck/vault` encrypts secrets with age and stores the
   key in the OS keychain when available. On a machine without a usable keychain, it can use a key
   supplied through the environment or a local file with restricted permissions.
-- **Over-the-air updates.** The update code can publish an Expo export to a folder or S3-compatible
-  storage and serve updates with support for code signing using the `expo-updates` v1 protocol. The `shipdeck update` and
-  `shipdeck serve` commands are planned for v0.1.0.
+- **Over-the-air updates.** ShipDeck publishes an Expo export to a folder or S3-compatible storage
+  and serves manifests and assets using the `expo-updates` v1 protocol, with optional code signing.
 - **Agents.** Scoped agent tokens and a human approval queue are planned for v0.1.0. Store
   submissions and production publishes will always require human approval.
 
@@ -183,6 +185,27 @@ Put `shipdeck.json` at the root of your Expo project. Profiles can inherit setti
 If you already have an `eas.json`, choose **Yes, import** on first run to write the
 supported build profiles to `shipdeck.json`.
 
+For OTA updates, add an `updates` object to `shipdeck.json`:
+
+```json
+{
+  "updates": {
+    "storage": "folder:./.shipdeck/update-files",
+    "url": "http://127.0.0.1:3000"
+  }
+}
+```
+
+Use a public HTTPS base URL for devices outside your machine. Run `shipdeck serve` to get the
+manifest URL for `expo.updates.url`. Configure Expo with an explicit runtime version or the
+`appVersion` policy and make a successful ShipDeck build with `@expo/fingerprint` installed
+for each platform you plan to update. The default `--platform all` requires both baselines.
+Production CLI changes require interactive confirmation.
+
+For S3, use `s3://bucket/prefix` and supply AWS credentials through the process environment or
+the vault entry `updates/s3.json`. Keep `.shipdeck/` out of Git. Its project-local database stores
+the active channel and rollout state used by both publishing and serving.
+
 ## Compared with `eas build --local`
 
 Expo's local build command runs the build on your own machine and uses Expo for authentication
@@ -194,7 +217,7 @@ and managed credentials. [Expo local build docs](https://docs.expo.dev/build-ref
 | Credentials | Managed credentials from EAS or a local `credentials.json` | Encrypted vault on your machine |
 | Where builds run | The machine running the command | Local builds and SSH runners on Mac or Linux are planned for v0.1.0 |
 | Store submit | EAS Submit runs on Expo's servers | Direct uploads to App Store Connect and Google Play are planned for v0.1.0 |
-| OTA updates | EAS Update is hosted by Expo | Folder or S3-compatible storage is implemented. The `shipdeck serve` command is planned for v0.1.0 |
+| OTA updates | EAS Update is hosted by Expo | `shipdeck serve` serves updates from folder or S3-compatible storage |
 | History | Local builds stay off the EAS dashboard | Local build history and logs are implemented. Cache reporting is planned for v0.1.0 |
 | Failed builds | Inspect the build log | Triage highlights common iOS and Android errors and suggests a likely fix |
 | AI agents | No built-in agent controls in the local build command | Scoped tokens and human approval for store submits and production publishes are planned for v0.1.0 |

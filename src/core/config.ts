@@ -44,17 +44,23 @@ export const ShipdeckConfigSchema = z.object({
   ),
   updates: z
     .object({
-      storage: z.discriminatedUnion("type", [
-        z.object({ type: z.literal("folder"), path: z.string() }),
-        z.object({
-          type: z.literal("s3"),
-          bucket: z.string(),
-          region: z.string().optional(),
-          endpoint: z.string().optional(),
-          prefix: z.string().optional(),
-        }),
+      storage: z.union([
+        z.string().regex(/^(?:folder:.+|s3:\/\/[a-z0-9][a-z0-9.-]*(?:\/[^?#\\]*)?)$/),
+        z.discriminatedUnion("type", [
+          z.object({ type: z.literal("folder"), path: z.string() }),
+          z.object({
+            type: z.literal("s3"),
+            bucket: z.string(),
+            region: z.string().optional(),
+            endpoint: z.string().optional(),
+            prefix: z.string().optional(),
+          }),
+        ]),
       ]),
-      url: z.string(),
+      url: z.url({ protocol: /^https?$/ }).refine((value) => {
+        const url = new URL(value)
+        return !url.username && !url.password && !url.search && !url.hash
+      }, "Use a public HTTP(S) URL without credentials, query, or fragment"),
       codeSigning: z.object({ keyId: z.string() }).optional(),
     })
     .optional(),

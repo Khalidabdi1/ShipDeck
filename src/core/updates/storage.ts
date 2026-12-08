@@ -73,8 +73,17 @@ export function folderStorage(path: string, publicUrl: string): UpdateStorage {
 }
 
 /** Store objects in S3 with Bun's AWS environment credentials and serve them through ShipDeck. */
-export function s3Storage({ bucket, region, endpoint, prefix }: S3Settings, publicUrl: string): UpdateStorage {
-  const client = new Bun.S3Client({ bucket, region, endpoint })
+export function s3Storage(
+  { bucket, region, endpoint, prefix }: S3Settings,
+  publicUrl: string,
+  credentials?: S3Credentials,
+): UpdateStorage {
+  const client = new Bun.S3Client({
+    ...credentials,
+    bucket,
+    region: region ?? credentials?.region,
+    endpoint: endpoint ?? credentials?.endpoint,
+  })
   const directory = prefix?.replace(/^\/+|\/+$/g, "") || ""
   if (directory) keySegments(directory)
   const file = (key: string) => {
@@ -102,10 +111,29 @@ export function s3Storage({ bucket, region, endpoint, prefix }: S3Settings, publ
 }
 
 /** Open the configured backend using the public base URL of the update server. */
-export function openStorage(config: ShipdeckConfig["updates"]): UpdateStorage {
+export function openStorage(
+  config: ShipdeckConfig["updates"],
+  root = process.cwd(),
+  credentials?: S3Credentials,
+): UpdateStorage {
   if (!config) throw new Error("Updates storage is not configured")
-  const { storage, url } = config
-  return storage.type === "folder" ? folderStorage(storage.path, url) : s3Storage(storage, url)
+  const { url } = config
+  const storage = storageSettings(config.storage)
+  return storage.type === "folder"
+    ? folderStorage(resolve(root, storage.path), url)
+    : s3Storage(storage, url, credentials)
+}
+
+export type S3Credentials = Pick<
+  Bun.S3Options,
+  "accessKeyId" | "secretAccessKey" | "sessionToken" | "region" | "endpoint"
+>
+
+export function storageSettings(storage: UpdatesConfig["storage"]) {
+  if (typeof storage !== "string") return storage
+  if (storage.startsWith("folder:")) return { type: "folder" as const, path: storage.slice("folder:".length) }
+  const url = new URL(storage)
+  return { type: "s3" as const, bucket: url.hostname, prefix: url.pathname }
 }
 
 /** Hash-only asset keys need a separate MIME type for HTTP serving. */

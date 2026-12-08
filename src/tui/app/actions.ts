@@ -12,7 +12,7 @@ export function nextChoice<T>(choices: readonly T[], current: T): T | undefined 
   return choices[(choices.indexOf(current) + 1) % choices.length]
 }
 
-function rolloutAfter(percent: number): number {
+export function rolloutAfter(percent: number): number {
   return nextChoice([10, 25, 50, 100], percent) ?? 10
 }
 

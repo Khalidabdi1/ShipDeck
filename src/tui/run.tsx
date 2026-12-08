@@ -22,10 +22,7 @@ export async function openInEditor(renderer: CliRenderer, path: string): Promise
 }
 
 /** Opens the deck in the terminal and resolves when the user quits. */
-export async function openDeck(
-  deck: Deck,
-  options?: Pick<AppProps, "firstRun" | "onFirstRunContinue" | "onReload" | "onPauseAgent" | "readBuildLog">,
-): Promise<void> {
+export async function openDeck(deck: Deck, options?: Omit<AppProps, "deck" | "openEditor">): Promise<void> {
   const renderer = await createCliRenderer({ exitOnCtrlC: false, targetFps: 30, backgroundColor: color.ground })
   renderer.setTerminalTitle(`shipdeck — ${deck.project.displayPath}`)
   const root = createRoot(renderer)

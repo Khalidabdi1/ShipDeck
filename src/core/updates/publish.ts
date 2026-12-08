@@ -171,24 +171,28 @@ async function publishFiles(
   }
   await storage.put(manifestKey(id), JSON.stringify(manifests), "application/json")
 
-  const current = store.listChannels().find(({ name }) => name === channel)
-  const rolloutPercent = current?.rolloutPercent ?? 100
-  const update = store.insertUpdate({
-    id,
-    channel,
-    runtimeVersion,
-    message,
-    by,
-    fingerprint,
-    createdAt,
-    platforms: selected.map(({ platform }) => platform),
-    devices: 0,
-    rolloutPercent,
+  return store.transaction(() => {
+    const newest = store.listUpdates().find((update) => update.channel === channel)
+    if (newest && newest.createdAt >= createdAt) throw new Error("Channel advanced during publish. Retry the update.")
+    const current = store.listChannels().find(({ name }) => name === channel)
+    const rolloutPercent = current?.rolloutPercent ?? 100
+    const update = store.insertUpdate({
+      id,
+      channel,
+      runtimeVersion,
+      message,
+      by,
+      fingerprint,
+      createdAt,
+      platforms: selected.map(({ platform }) => platform),
+      devices: 0,
+      rolloutPercent,
+    })
+    const target = { updateId: id, runtimeVersion, rolloutPercent }
+    if (current) store.updateChannel(channel, { updateId: id, runtimeVersion })
+    else store.insertChannel({ name: channel, branch: channel, ...target })
+    return update
   })
-  const target = { updateId: id, runtimeVersion, rolloutPercent }
-  if (current) store.updateChannel(channel, { updateId: id, runtimeVersion })
-  else store.insertChannel({ name: channel, branch: channel, ...target })
-  return update
 }
 
 /** Find the newest eligible update earlier than the active one in channel history. */
@@ -228,8 +232,16 @@ export async function rollback(
   const head = updates.find(({ id }) => id === target?.updateId)
   const origin = head && updates.find(({ id }) => id === (rolledBackTo(head) ?? head.id))
   const previous =
+    head &&
     origin &&
-    previousUpdate(store, origin, (u) => u.runtimeVersion === origin.runtimeVersion && rolledBackTo(u) === undefined)
+    previousUpdate(
+      store,
+      origin,
+      (u) =>
+        u.runtimeVersion === origin.runtimeVersion &&
+        head.platforms.every((platform) => u.platforms.includes(platform)) &&
+        rolledBackTo(u) === undefined,
+    )
   if (!target || !head || !previous) {
     throw new Error(`Channel "${channel}" has no previous update to roll back to for this runtime version`)
   }
@@ -240,7 +252,7 @@ export async function rollback(
   const id = randomUUID()
   const createdAt = Math.max(now ?? Date.now(), head.createdAt + 1)
   const manifests: UpdateManifests = {}
-  for (const [index, platform] of previous.platforms.entries()) {
+  for (const [index, platform] of head.platforms.entries()) {
     const manifest = earlier[platform]
     if (manifest)
       manifests[platform] = {
@@ -250,24 +262,31 @@ export async function rollback(
       }
   }
   await storage.put(manifestKey(id), JSON.stringify(manifests), "application/json")
-  const update = store.insertUpdate({
-    ...previous,
-    id,
-    message: `Roll back to ${previous.id}`,
-    by,
-    createdAt,
-    devices: 0,
-    rolloutPercent: 100,
+  return store.transaction(() => {
+    if (store.listChannels().find(({ name }) => name === channel)?.updateId !== head.id)
+      throw new Error("Channel advanced during rollback. Retry the rollback.")
+    const update = store.insertUpdate({
+      ...previous,
+      platforms: head.platforms,
+      id,
+      message: `Roll back to ${previous.id}`,
+      by,
+      createdAt,
+      devices: 0,
+      rolloutPercent: 100,
+    })
+    store.updateChannel(channel, { updateId: id, runtimeVersion: previous.runtimeVersion, rolloutPercent: 100 })
+    return update
   })
-  store.updateChannel(channel, { updateId: id, runtimeVersion: previous.runtimeVersion, rolloutPercent: 100 })
-  return update
 }
 
 /** Set the channel's rollout percentage as a whole number between 0 and 100. */
 export function setRollout(store: Store, channel: string, percent: number): void {
   if (Number.isNaN(percent)) throw new Error("Rollout percentage must be a number")
   const rolloutPercent = Math.trunc(Math.min(100, Math.max(0, percent)))
-  const target = store.updateChannel(channel, { rolloutPercent })
-  if (!target) throw new Error(`Unknown update channel "${channel}"`)
-  if (target.updateId) store.updateUpdate(target.updateId, { rolloutPercent })
+  store.transaction(() => {
+    const target = store.updateChannel(channel, { rolloutPercent })
+    if (!target) throw new Error(`Unknown update channel "${channel}"`)
+    if (target.updateId) store.updateUpdate(target.updateId, { rolloutPercent })
+  })
 }

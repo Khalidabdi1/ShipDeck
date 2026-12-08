@@ -347,3 +347,104 @@ test("a real local build starts from the picker, polls logs, cancels, and retrie
     },
   )
 })
+
+test("real Env actions edit, reveal temporarily, pull and delete through App props", async () => {
+  const deck = demoDeck()
+  deck.demo = false
+  deck.env = [
+    {
+      name: "TOKEN",
+      values: { production: null },
+      secret: true,
+      secretProfiles: ["production"],
+    },
+  ]
+  const calls: unknown[][] = []
+  const updated = { ...deck, env: [] }
+  await withDeck(
+    {
+      deck,
+      initialSection: "env",
+      onSetEnv: async (...args) => {
+        calls.push(["set", ...args])
+      },
+      onDeleteEnv: async (...args) => {
+        calls.push(["delete", ...args])
+      },
+      onPullEnv: async (...args) => {
+        calls.push(["pull", ...args])
+        return ".env.production"
+      },
+      onRevealEnv: async (...args) => {
+        calls.push(["reveal", ...args])
+        return "fixture-secret"
+      },
+      onReload: async () => (calls.at(-1)?.[0] === "delete" ? updated : deck),
+    },
+    async ({ press, frame, advance }) => {
+      expect(frame()).toContain("••••••••••••")
+      await press("v")
+      expect(frame()).toContain("fixture-secret")
+      await advance(10_000)
+      expect(frame()).not.toContain("fixture-secret")
+      await press("RETURN", "n", "e", "w")
+      expect(frame()).not.toContain("new")
+      await press("RETURN")
+      await press("a", "N", "E", "W", "_", "K", "E", "Y", "RETURN", "TAB", "x", "RETURN")
+      await press("a", "X", "ESCAPE", "p", "x")
+      expect(frame()).toContain("Deleted TOKEN from production")
+      expect(frame()).not.toContain("••••••••••••")
+    },
+  )
+  expect(calls).toEqual([
+    ["reveal", "production", "TOKEN"],
+    ["set", "production", "TOKEN", "new", true],
+    ["set", "production", "NEW_KEY", "x", true],
+    ["pull", "production"],
+    ["delete", "production", "TOKEN"],
+  ])
+})
+
+test("real Updates opens the guard result and persists publish, rollout, and rollback through props", async () => {
+  const deck = demoDeck()
+  deck.demo = false
+  const blocked = deck.pendingPublish
+  const update = deck.updates[0]
+  if (!blocked || !update) throw new Error("Incomplete update fixture")
+  const realBlock = { ...blocked, baselineBuildNumber: 9876 }
+  const calls: unknown[][] = []
+  await withDeck(
+    {
+      deck,
+      initialSection: "updates",
+      onPublishUpdate: async (channel) => {
+        calls.push(["publish", channel])
+        return calls.length === 1 ? { blocked: realBlock } : { update }
+      },
+      onUpdateRollout: async (...args) => {
+        calls.push(["rollout", ...args])
+      },
+      onRollbackUpdate: async (channel) => {
+        calls.push(["rollback", channel])
+        return update
+      },
+      onReload: async () => deck,
+    },
+    async ({ press, frame }) => {
+      await press("p")
+      expect(frame()).toContain("since build 9876")
+      await press("ESCAPE", "p")
+      expect(frame()).toContain("Published to production")
+      await press("%")
+      expect(frame()).toContain("Set production rollout to 50%")
+      await press("b")
+      expect(frame()).toContain("Rolled back production")
+    },
+  )
+  expect(calls).toEqual([
+    ["publish", "production"],
+    ["publish", "production"],
+    ["rollout", "production", 50],
+    ["rollback", "production"],
+  ])
+})

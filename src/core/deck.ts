@@ -1,10 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { defaultConfig, readConfig, resolveProfile, type ShipdeckConfig } from "./config"
-import type { ConfigEntry, Deck, EnvVar, Runner } from "./model"
+import { listEnv } from "./env"
+import type { ConfigEntry, Deck, Runner } from "./model"
+import { notifyTargets } from "./notify"
 import { findProjectRoot, readProject } from "./project"
 import { commitsSince, lastReleaseTag, pickedByDefault, storeText } from "./releasenotes"
 import type { Store } from "./store"
+import { storageSettings } from "./updates/storage"
 
 function probe(command: string[]): string | undefined {
   try {
@@ -98,16 +101,23 @@ function configEntries(key: string, value: unknown, source: ConfigEntry["source"
   return [{ key, value: typeof value === "string" ? value : JSON.stringify(value), source }]
 }
 
-function profileEnv(config: ShipdeckConfig, profiles: string[]): EnvVar[] {
-  const byProfile = profiles.map((name) => [name, resolveProfile(config, name).env ?? {}] as const)
-  const names = new Set(byProfile.flatMap(([, env]) => Object.keys(env)))
-  return [...names].sort().map((name) => ({
-    name,
-    values: Object.fromEntries(
-      byProfile.map(([profile, env]) => [profile, Object.hasOwn(env, name) ? (env[name] ?? null) : null]),
-    ),
-    secret: false,
-  }))
+function projectConfigEntries(config: ShipdeckConfig, source: ConfigEntry["source"]): ConfigEntry[] {
+  const { updates, notify, ...settings } = config
+  const rows = configEntries("", settings, source).map((entry) =>
+    entry.key === "submit.android.serviceAccountKey" ? { ...entry, value: "configured" } : entry,
+  )
+  if (updates) {
+    const storage = storageSettings(updates.storage)
+    const value =
+      storage.type === "folder"
+        ? `folder:${storage.path}`
+        : `s3://${storage.bucket}${storage.prefix ? `/${storage.prefix.replace(/^\/+/, "")}` : ""}`
+    rows.push({ key: "updates.store", value, source }, { key: "updates.url", value: updates.url, source })
+  }
+  for (const { kind, events } of notifyTargets(notify)) {
+    rows.push({ key: "notify.webhook", value: kind ?? "json", note: events?.join(" / "), source })
+  }
+  return rows
 }
 
 /** Read project settings, using starter profiles before project setup. */
@@ -126,11 +136,13 @@ export async function loadConfig(root: string): Promise<{ config: ShipdeckConfig
 export async function loadDeck({
   cwd,
   store,
+  updateStore = store,
   now = Date.now(),
   readAppConfig,
 }: {
   cwd: string
   store: Store
+  updateStore?: Store
   now?: number
   readAppConfig?: Parameters<typeof readProject>[1]
 }): Promise<Deck> {
@@ -163,16 +175,24 @@ export async function loadDeck({
     runner.busy = store.countRunningBuilds(runner.id)
   }
 
+  const channels = updateStore.listChannels()
+  const configuredChannels = config.updates ? new Set(profiles.map((name) => resolveProfile(config, name).channel)) : []
+  for (const name of configuredChannels) {
+    if (name && !channels.some((channel) => channel.name === name)) {
+      channels.push({ name, branch: name, runtimeVersion: "", rolloutPercent: 100 })
+    }
+  }
+
   return {
     project,
     runners,
     builds,
     submissions: store.listSubmissions(),
     ...(notes && { releaseNotes: notes }),
-    channels: store.listChannels(),
-    updates: store.listUpdates(),
+    channels,
+    updates: updateStore.listUpdates(),
     credentials: [],
-    env: profileEnv(config, profiles),
+    env: listEnv(root, config),
     profiles,
     // The New build picker labels each profile ("store", "internal · dev client").
     profileInfo: Object.fromEntries(
@@ -185,7 +205,7 @@ export async function loadDeck({
     agents: store.listAgents(),
     approvals: store.listApprovals(),
     sessions: store.listSessions(),
-    config: configEntries("", config, source),
+    config: projectConfigEntries(config, source),
     logs: Object.fromEntries(builds.map(({ id }) => [id, store.tailLog(id)])),
     now,
   }

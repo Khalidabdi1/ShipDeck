@@ -294,3 +294,18 @@ test("keeps the previous manifest live if the next publish fails and can retry",
   const next = await publish()
   expect((await getManifest(await handler(request()))).id).toBe(next.id)
 })
+
+test("keeps serving the other platform after a single-platform publish and rollback", async () => {
+  const first = await publish({ platforms: ["ios", "android"] })
+  const androidRequest = request({ "expo-platform": "android" })
+  const originalAndroid = await getManifest(await handler(androidRequest))
+  const second = await publish({ platforms: ["ios"] })
+  expect((await getManifest(await handler(request()))).id).toBe(second.id)
+  expect((await getManifest(await handler(androidRequest))).id).toBe(originalAndroid.id)
+
+  const copy = await rollback(store, storage, "production", { by: { kind: "human", name: "you" } })
+  expect(copy.platforms).toEqual(["ios"])
+  expect(copy.message).toBe(`Roll back to ${first.id}`)
+  expect((await getManifest(await handler(request()))).id).toBe(copy.id)
+  expect((await getManifest(await handler(androidRequest))).id).toBe(originalAndroid.id)
+})

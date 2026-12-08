@@ -52,6 +52,7 @@ const migrations = [
     state TEXT NOT NULL, tool TEXT NOT NULL, text TEXT NOT NULL, note TEXT, PRIMARY KEY (session_id, seq)
   );
   `,
+  "ALTER TABLE builds ADD COLUMN projectRoot TEXT",
 ]
 
 function migrate(db: Database): void {
@@ -145,6 +146,8 @@ function prepareTable<T, Key extends Column<T>>(
 
 /** The synchronous SQLite data access API. */
 export interface Store {
+  /** Apply related SQLite writes together after asynchronous work has completed. */
+  transaction<T>(work: () => T): T
   /** Insert a build and assign its ID. */
   insertBuild(build: Omit<Build, "id">): Build
   /** Patch an existing build. Set optional fields to undefined to clear them. */
@@ -229,6 +232,7 @@ function prepareStore(db: Database): Store {
       "profile",
       "version",
       "buildNumber",
+      "projectRoot",
       "state",
       "progress",
       "runner",
@@ -346,6 +350,7 @@ function prepareStore(db: Database): Store {
   }
 
   return {
+    transaction: (work) => db.transaction(work).immediate(),
     insertBuild: (build) => builds.insert(build),
     updateBuild: builds.update,
     listBuilds: (limit = 50) => builds.list(limit),

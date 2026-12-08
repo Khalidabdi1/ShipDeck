@@ -5,10 +5,10 @@ import { join } from "node:path"
 import { readConfig, type ShipdeckConfig, writeConfig } from "./config"
 import type { EnvVar } from "./model"
 import { vaultDir } from "./paths"
-import { openVault, type Vault } from "./vault"
+import { openVault, type Vault, vaultMetadata } from "./vault"
 
-type EnvContext = { root: string; config: ShipdeckConfig; vault: Vault }
-type EnvEntry = EnvContext & { profile: string; name: string }
+type EnvContext<V = Vault> = { root: string; config: ShipdeckConfig; vault: V }
+type EnvEntry = Omit<EnvContext, "vault"> & { profile: string; name: string; vault?: Vault }
 type StoredValue = { value: string; secret: false } | { scope: string; key: string; secret: true }
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
@@ -37,7 +37,13 @@ function vaultKey(name: string): string {
   return `var-${createHash("sha256").update(name).digest("hex")}`
 }
 
-function profileValues(context: EnvContext, profile: string): Map<string, StoredValue> {
+function hasOwnSecret(scope: string, key: string): boolean {
+  return vaultMetadata(vaultDir())
+    .list(scope)
+    .some(({ name }) => name === key)
+}
+
+function profileValues(context: EnvContext<Pick<Vault, "list">>, profile: string): Map<string, StoredValue> {
   const root = realpathSync(context.root)
   const chain = new Map<string, ShipdeckConfig["profiles"][string]>()
   for (let current: string | undefined = profile; current !== undefined; ) {
@@ -61,7 +67,7 @@ function profileValues(context: EnvContext, profile: string): Map<string, Stored
 }
 
 /** List effective profile values using vault metadata, without decrypting secrets. */
-export function listEnv(root: string, config: ShipdeckConfig, vault: Vault): EnvVar[] {
+export function listEnv(root: string, config: ShipdeckConfig, vault = vaultMetadata(vaultDir())): EnvVar[] {
   const profiles = Object.keys(config.profiles)
   const rows = new Map<string, EnvVar>()
   for (const profile of profiles) {
@@ -73,11 +79,15 @@ export function listEnv(root: string, config: ShipdeckConfig, vault: Vault): Env
         used: isExpoPublic(name) ? "build+ota" : "build",
       }
       row.values[profile] = entry.secret ? null : entry.value
+      if (entry.secret) {
+        row.secretProfiles ??= []
+        row.secretProfiles.push(profile)
+      }
       row.secret ||= entry.secret
       rows.set(name, row)
     }
   }
-  return [...rows.values()]
+  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
 const writes = new Map<string, Promise<void>>()
@@ -103,7 +113,7 @@ async function writeProfileEnv({ root, config, profile }: EnvEntry, env: Record<
 
 /** Replace a value in the chosen profile, removing any stale copy from the other store. */
 export async function setEnv(entry: EnvEntry & { value: string; secret: boolean }): Promise<void> {
-  const { config, vault, profile, name, value, secret } = entry
+  const { config, profile, name, value, secret } = entry
   validateName(name)
   if (secret && isExpoPublic(name)) throw new Error("EXPO_PUBLIC_* variables ship inside the app and cannot be secret.")
   const root = realpathSync(entry.root)
@@ -111,7 +121,8 @@ export async function setEnv(entry: EnvEntry & { value: string; secret: boolean 
     const env = { ...getProfile(config, profile).env }
     const scope = vaultScope(root, profile)
     const key = vaultKey(name)
-    if (secret) {
+    const vault = entry.vault ?? (secret || hasOwnSecret(scope, key) ? await openVault(vaultDir()) : undefined)
+    if (secret && vault) {
       const hadPublicValue = Object.hasOwn(env, name)
       await vault.put(scope, key, value, { kind: "env", info: { variable: name } })
       if (hadPublicValue) {
@@ -120,14 +131,14 @@ export async function setEnv(entry: EnvEntry & { value: string; secret: boolean 
       }
     } else {
       await writeProfileEnv(entry, { ...env, [name]: value })
-      if (vault.has(scope, key)) vault.remove(scope, key)
+      if (vault?.has(scope, key)) vault.remove(scope, key)
     }
   })
 }
 
 /** Delete a profile's own value, revealing any inherited value. */
 export async function deleteEnv(entry: EnvEntry): Promise<void> {
-  const { config, vault, profile, name } = entry
+  const { config, profile, name } = entry
   validateName(name)
   const root = realpathSync(entry.root)
   await serializeWrite(root, async () => {
@@ -138,8 +149,15 @@ export async function deleteEnv(entry: EnvEntry): Promise<void> {
     }
     const scope = vaultScope(root, profile)
     const key = vaultKey(name)
-    if (vault.has(scope, key)) vault.remove(scope, key)
+    const vault = entry.vault ?? (hasOwnSecret(scope, key) ? await openVault(vaultDir()) : undefined)
+    if (vault?.has(scope, key)) vault.remove(scope, key)
   })
+}
+
+/** Read a single effective secret after an explicit reveal. */
+export async function revealEnv(root: string, config: ShipdeckConfig, profile: string, name: string) {
+  const entry = profileValues({ root, config, vault: vaultMetadata(vaultDir()) }, profile).get(name)
+  if (entry?.secret) return (await openVault(vaultDir())).getText(entry.scope, entry.key)
 }
 
 /** Decrypt only the effective values needed by the build's selected profile. */
@@ -147,7 +165,7 @@ export async function resolveEnv(profile: string, context?: EnvContext): Promise
   if (!context) {
     const root = process.cwd()
     const config = await readConfig(root)
-    context = { root, config, vault: await openVault(vaultDir()) }
+    return resolveProjectEnv(root, config, profile)
   }
   const entries = await Promise.all(
     [...profileValues(context, profile)].map(
@@ -156,6 +174,18 @@ export async function resolveEnv(profile: string, context?: EnvContext): Promise
     ),
   )
   return Object.fromEntries(entries)
+}
+
+/** Open the vault for a pull only if this profile has an effective secret. */
+export async function resolveProjectEnv(
+  root: string,
+  config: ShipdeckConfig,
+  profile: string,
+): Promise<Record<string, string>> {
+  const values = profileValues({ root, config, vault: vaultMetadata(vaultDir()) }, profile)
+  if ([...values.values()].some((entry) => entry.secret))
+    return resolveEnv(profile, { root, config, vault: await openVault(vaultDir()) })
+  return Object.fromEntries([...values].flatMap(([name, entry]) => (entry.secret ? [] : [[name, entry.value]])))
 }
 
 function dotenvValue(name: string, value: string): string {
@@ -211,14 +241,11 @@ export async function buildSecrets(
   config: ShipdeckConfig,
   profile: string,
 ): Promise<Record<string, string>> {
+  const entries = [...profileValues({ root, config, vault: vaultMetadata(vaultDir()) }, profile)]
+  const secrets = entries.flatMap(([name, entry]) => (entry.secret ? [{ name, ...entry }] : []))
+  if (!secrets.length) return {}
   const vault = await openVault(vaultDir())
-  const context = { root, config, vault }
-  const secret = new Set(
-    listEnv(root, config, vault)
-      .filter((entry) => entry.secret && entry.values[profile] !== null)
-      .map((entry) => entry.name),
+  return Object.fromEntries(
+    await Promise.all(secrets.map(async ({ name, scope, key }) => [name, await vault.getText(scope, key)] as const)),
   )
-  if (secret.size === 0) return {}
-  const values = await resolveEnv(profile, context)
-  return Object.fromEntries(Object.entries(values).filter(([name]) => secret.has(name)))
 }

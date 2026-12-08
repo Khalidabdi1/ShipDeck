@@ -83,13 +83,18 @@ export function projectFromConfig(root: string, appConfig: unknown, pkgJson: unk
   }
 }
 
-async function readExpoConfig(root: string): Promise<unknown> {
+export function expoExecutable(root: string): string {
+  return join(root, "node_modules", ".bin", process.platform === "win32" ? "expo.cmd" : "expo")
+}
+
+export async function readExpoConfig(root: string, env?: Record<string, string | undefined>): Promise<unknown> {
   // Only the project's own Expo CLI: without node_modules, `npx expo` would download it first and
   // the deck would sit blank. readProject falls back to app.json in that case.
-  const local = join(root, "node_modules", ".bin", process.platform === "win32" ? "expo.cmd" : "expo")
+  const local = expoExecutable(root)
   if (!existsSync(local)) throw new Error("The project's Expo CLI isn't installed (no node_modules/.bin/expo)")
   const child = Bun.spawn([local, "config", "--json", "--type", "public"], {
     cwd: root,
+    env,
     stdout: "pipe",
     stderr: "ignore",
     stdin: "ignore",

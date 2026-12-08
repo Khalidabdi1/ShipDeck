@@ -73,8 +73,8 @@ test("assembles a deck from the nearest project root, config, and stored data", 
     expect(deck.config).toContainEqual({ key: "runners.0.host", value: "builder@example.com", source: "shipdeck.json" })
     expect(deck.config).toContainEqual({ key: "cache.enabled", value: "false", source: "shipdeck.json" })
     expect(deck.env).toEqual([
-      { name: "ONLY_PREVIEW", values: { base: null, preview: "yes" }, secret: false },
-      { name: "SHARED", values: { base: "base", preview: "base" }, secret: false },
+      { name: "ONLY_PREVIEW", values: { base: null, preview: "yes" }, secret: false, used: "build" },
+      { name: "SHARED", values: { base: "base", preview: "base" }, secret: false, used: "build" },
     ])
   } finally {
     store.close()

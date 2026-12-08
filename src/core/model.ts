@@ -86,6 +86,7 @@ export interface Build {
   profile: string
   version: string
   buildNumber: number
+  projectRoot?: string
   state: BuildState
   /** 0–100 while running */
   progress?: number
@@ -175,6 +176,8 @@ export interface Credential {
 }
 
 export interface EnvVar {
+  /** Profiles whose effective value is stored in the vault. */
+  secretProfiles?: string[]
   name: string
   /** Per profile: value, or null when unset in that profile */
   values: Record<string, string | null>

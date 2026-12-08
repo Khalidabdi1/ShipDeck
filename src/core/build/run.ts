@@ -1,8 +1,20 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
+import type { ShipdeckConfig } from "../config"
 import type { Actor, Build, BuildStep, LogLine, Runner } from "../model"
+import { notify, notifyTargets } from "../notify"
 import { runGit } from "../releasenotes"
 import type { Store } from "../store"
+import { hasFingerprintTool, projectFingerprint, saveBaseline } from "../updates/fingerprint"
 import { type BuildPlanOptions, buildDirectory, type PlannedStep, planBuild } from "./plan"
 import { matchRule, type TriageContext, triage } from "./triage"
 
@@ -35,6 +47,7 @@ interface StartBuildOptions extends Omit<BuildPlanOptions, "buildId"> {
   onLog?: (build: Build, line: LogLine) => void
   /** Vault secrets for this profile (see buildSecrets): added to the build's env, scrubbed from its log. */
   secrets?: Record<string, string>
+  notify?: ShipdeckConfig["notify"]
 }
 
 export interface RunningBuild {
@@ -155,6 +168,7 @@ export function startBuild({
   spawn = (argv, options) => Bun.spawn(argv, options),
   onLog,
   secrets = {},
+  notify: notifications,
   ...options
 }: StartBuildOptions): RunningBuild {
   if (runner.kind !== "local") throw new Error("Starting builds on SSH runners isn't available yet")
@@ -167,6 +181,7 @@ export function startBuild({
     runner: runner.id,
     by,
     version: project.version,
+    projectRoot: realpathSync(root),
     buildNumber: project.buildNumber + Number(profile.autoIncrement ?? false),
     commit: "",
     branch: "",
@@ -344,7 +359,24 @@ export function startBuild({
         }
         if (build.state !== "running") return build
       }
-      update({ state: "ok", progress: 100, finishedAt: now(), artifact })
+      if (hasFingerprintTool(root)) {
+        try {
+          const { hash, sources } = await projectFingerprint(root, undefined, {
+            env: { ...process.env, ...profile.env, CI: "1", ...secrets },
+            platform: os,
+          })
+          if (build.state === "running")
+            await saveBaseline(root, build.id, {
+              buildNumber: build.buildNumber,
+              fingerprint: hash,
+              sources,
+              platform: os,
+            })
+        } catch {
+          if (build.state === "running") log("err", "Could not save the Expo fingerprint baseline for OTA updates.")
+        }
+      }
+      if (build.state === "running") update({ state: "ok", progress: 100, finishedAt: now(), artifact })
     } catch (error) {
       if (build.state !== "running") return build
       const name = build.steps[index]?.name ?? "Build"
@@ -379,7 +411,12 @@ export function startBuild({
 
   return {
     build: initial,
-    done,
+    done: done.then(async (finished) => {
+      await notify(finished.state === "ok" ? "build.ok" : "build.failed", finished, notifyTargets(notifications)).catch(
+        () => {},
+      )
+      return finished
+    }),
     cancel() {
       if (build.state !== "running") return
       clearTimeout(progressTimer)

@@ -7,6 +7,20 @@ import { openVault, type Vault } from "./vault"
 export type NotifyTarget = Extract<ShipdeckConfig["notify"], unknown[]>[number]
 export type NotifyEvent = NonNullable<NotifyTarget["events"]>[number]
 
+/** Map older webhook settings onto the events emitted by current commands. */
+export function notifyTargets(config: ShipdeckConfig["notify"]): NotifyTarget[] {
+  if (Array.isArray(config)) return config
+  if (!config?.webhook) return []
+  return [
+    {
+      url: config.webhook,
+      events: config.events?.map((event) =>
+        event === "build.finished" ? "build.ok" : event === "submit.finished" ? "submit.done" : event,
+      ),
+    },
+  ]
+}
+
 export interface NotifyPayload {
   id?: number | string
   buildId?: number
