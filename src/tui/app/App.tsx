@@ -1179,9 +1179,7 @@ export function App({
       const previous = deck.runners.find((runner) => runner.kind === "local")
       const runners = previous
         ? deck.runners.map((runner) =>
-            runner === previous
-              ? { ...local, busy: runner.busy, cacheBytes: runner.cacheBytes, lastBuildAt: runner.lastBuildAt }
-              : runner,
+            runner === previous ? { ...local, busy: runner.busy, lastBuildAt: runner.lastBuildAt } : runner,
           )
         : [local, ...deck.runners]
       changeDeck({ runners })

@@ -1,11 +1,22 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { derivedDataPath } from "../../../src/core/build/cache"
 import { planBuild } from "../../../src/core/build/plan"
 import { startBuild, startBuildAll } from "../../../src/core/build/run"
 import type { SigningSpawn } from "../../../src/core/credentials/command"
 import type { Project, Runner } from "../../../src/core/model"
+import { readProject } from "../../../src/core/project"
 import { openStore } from "../../../src/core/store"
 
 import { fileKeyStore, openVault, type Vault } from "../../../src/core/vault"
@@ -19,12 +30,18 @@ const signingSpawn: SigningSpawn = (argv) => {
 let vault: Vault
 let root: string
 let store: ReturnType<typeof openStore>
+let previousCacheDir: string | undefined
 const runner: Runner = { id: "local", kind: "local", os: "macos", osVersion: "", cores: 1, online: true, busy: 0 }
 const expo = process.platform === "win32" ? "expo.cmd" : "expo"
 const gradlew = process.platform === "win32" ? "gradlew.bat" : "gradlew"
 
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), "shipdeck-local-build-"))
+  root = realpathSync(mkdtempSync(join(tmpdir(), "shipdeck-local-build-")))
+  previousCacheDir = process.env.SHIPDECK_CACHE_DIR
+  process.env.SHIPDECK_CACHE_DIR = join(root, "cache")
+  const java = join(root, "jdk", "bin", "java")
+  file(java, `#!/bin/sh\necho 'openjdk version "17.0.9"' >&2\n`, 0o700)
+  mkdirSync(join(root, "sdk", "platforms", "android-35"), { recursive: true })
   store = openStore(":memory:")
   const dir = join(root, "vault")
   vault = await openVault(dir, fileKeyStore(dir))
@@ -32,12 +49,14 @@ beforeEach(async () => {
 
 afterEach(() => {
   store.close()
+  if (previousCacheDir === undefined) delete process.env.SHIPDECK_CACHE_DIR
+  else process.env.SHIPDECK_CACHE_DIR = previousCacheDir
   rmSync(root, { recursive: true, force: true })
 })
 
-function file(path: string, text = "") {
+function file(path: string, text = "", mode?: number) {
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, text)
+  writeFileSync(path, text, { mode })
 }
 
 function options() {
@@ -57,7 +76,11 @@ function options() {
     runner,
     by: { kind: "human", name: "you" } as const,
     profileName: "production",
-    profile: { distribution: "store", runner: "local" } as const,
+    profile: {
+      distribution: "store",
+      runner: "local",
+      env: { JAVA_HOME: join(root, "jdk"), ANDROID_HOME: join(root, "sdk"), ANDROID_SDK_ROOT: join(root, "sdk") },
+    } as const,
     buildId: 7,
   }
 }
@@ -84,6 +107,8 @@ test("plans simulator and archive/export commands and checks for Podfile", () =>
   mkdirSync(join(root, "ios", "Harbor App.xcworkspace"), { recursive: true })
   const base = options()
   const dir = join(root, ".shipdeck", "build", "ios-7")
+  const cache = join(root, "cache")
+  const simulatorData = derivedDataPath(cache, root, "Harbor App", "Release", "iphonesimulator")
   const simulator = planBuild({
     ...base,
     os: "ios",
@@ -110,11 +135,11 @@ test("plans simulator and archive/export commands and checks for Podfile", () =>
       "-sdk",
       "iphonesimulator",
       "-derivedDataPath",
-      join(dir, "dd"),
+      simulatorData,
       "build",
     ],
     timeoutMs: 90 * 60_000,
-    artifactGlob: join(dir, "dd", "Build", "Products", "Release-iphonesimulator", "*.app"),
+    artifactGlob: join(simulatorData, "Build", "Products", "Release-iphonesimulator", "*.app"),
   })
   file(join(root, "ios", "Podfile"))
   const device = planBuild({ ...base, os: "ios", profile: { ...base.profile, ios: { scheme: "HarborRelease" } } })
@@ -130,6 +155,8 @@ test("plans simulator and archive/export commands and checks for Podfile", () =>
     "Release",
     "-destination",
     "generic/platform=iOS",
+    "-derivedDataPath",
+    derivedDataPath(cache, root, "HarborRelease", "Release", "iphoneos"),
     "-archivePath",
     join(dir, "App.xcarchive"),
     "archive",
@@ -168,7 +195,8 @@ test.each([
   expect(planned[0]).toMatchObject({
     name: "Gradle",
     cwd: join(root, "android"),
-    argv: [join(root, "android", gradlew), task, "--console=plain"],
+    argv: [join(root, "android", gradlew), task, "--console=plain", "--build-cache"],
+    env: { GRADLE_USER_HOME: join(root, "cache", "gradle") },
     artifactGlob: join(root, "android", "app", "build", "outputs", pattern),
     timeoutMs: 90 * 60_000,
   })
@@ -247,13 +275,19 @@ test("builds an Android artifact, streams redacted lines, and restores the nativ
     ...base,
     os: "android",
     vault,
-    profile: { ...base.profile, autoIncrement: true, env: { STAGE: "production" } },
+    profile: { ...base.profile, autoIncrement: true, env: { ...base.profile.env, STAGE: "production" } },
     secrets: { TEST_SECRET: "test-secret-value" },
     spawn(argv, opts) {
-      expect(argv.slice(0, 3)).toEqual([join(root, "android", gradlew), ":app:bundleRelease", "--console=plain"])
-      staged = argv[3]?.split("=")[1] ?? ""
+      const wrapper = argv.indexOf(join(root, "android", gradlew))
+      expect(argv.slice(wrapper + 1)).toEqual([
+        ":app:bundleRelease",
+        "--console=plain",
+        "--build-cache",
+        "--no-configuration-cache",
+      ])
+      staged = opts.env?.["ORG_GRADLE_PROJECT_android.injected.signing.store.file"] ?? ""
       expect(readFileSync(staged, "utf8")).toBe("fixture keystore")
-      expect(argv[4]).toBe("-Pandroid.injected.signing.key.alias=release")
+      expect(opts.env?.["ORG_GRADLE_PROJECT_android.injected.signing.key.alias"]).toBe("release")
       expect(opts).toMatchObject({
         stdin: "ignore",
         timeout: 90 * 60_000,
@@ -302,6 +336,7 @@ test("builds an Android artifact, streams redacted lines, and restores the nativ
     "[redacted]",
     "[redacted]",
     "unfinished",
+    "cache 0/1 hit · saved 0.0s",
   ])
   expect(logs.find(({ stream }) => stream === "err")?.text).toBe("warning")
 })
@@ -344,9 +379,9 @@ test("starts both platforms, shares the install, and resolves the generated work
         expect(readFileSync(plist, "utf8")).toContain(`<key>app.harbor</key><string>${profileUuid}</string>`)
         file(join(exportDir, "Harbor.ipa"), "ipa")
       }
-      if (argv[1] === ":app:bundleRelease")
+      if (argv.includes(":app:bundleRelease"))
         file(join(opts.cwd, "app", "build", "outputs", "bundle", "release", "harbor.aab"), "aab")
-      if (argv.includes("archive") || argv[1] === ":app:bundleRelease") {
+      if (argv.includes("archive") || argv.includes(":app:bundleRelease")) {
         if (++started === 2) bothNativeStepsStarted.resolve(0)
         return { ...exited(), exited: bothNativeStepsStarted.promise }
       }
@@ -422,8 +457,8 @@ test("cancels a running child and persists the canceled step", async () => {
     ...options(),
     os: "android",
     vault,
-    spawn: (argv) => {
-      staged = argv[3]?.split("=")[1] ?? ""
+    spawn: (_argv, opts) => {
+      staged = opts.env?.["ORG_GRADLE_PROJECT_android.injected.signing.store.file"] ?? ""
       spawned.resolve()
       return {
         stdout: output(),
@@ -479,4 +514,193 @@ test("cleans up ad-hoc signing when an iOS archive is canceled", async () => {
   handle.cancel()
   expect((await handle.done).state).toBe("canceled")
   expect(existsSync(installed)).toBe(false)
+})
+
+test.skipIf(process.platform === "win32")(
+  "runs fake Expo prebuild and Gradle through the local Android executor",
+  async () => {
+    const expoPath = join(root, "node_modules", ".bin", expo)
+    const fakeWrapper = join(root, "fake-gradlew")
+    file(join(root, "app.json"), '{"expo":{"ios":{"buildNumber":"42"},"android":{"versionCode":10}}}')
+    file(join(root, "package.json"), '{"dependencies":{"expo":"~54.0.0"}}')
+    file(
+      expoPath,
+      `#!/bin/sh
+set -eu
+if [ "$1" = config ]; then
+  cat app.json
+  exit
+fi
+test "$*" = 'prebuild --platform android --no-install'
+mkdir -p android/app
+cat > android/app/build.gradle <<'GRADLE'
+defaultConfig {
+    versionCode 10
+}
+GRADLE
+cp fake-gradlew android/gradlew
+chmod +x android/gradlew
+`,
+      0o700,
+    )
+    file(
+      fakeWrapper,
+      `#!/bin/sh
+set -eu
+test "$*" = ':app:bundleRelease --console=plain --build-cache --no-configuration-cache'
+test "$(cat "$(printenv ORG_GRADLE_PROJECT_android.injected.signing.store.file)")" = 'fixture keystore'
+test "$(printenv ORG_GRADLE_PROJECT_android.injected.signing.key.alias)" = 'release'
+test "$(printenv ORG_GRADLE_PROJECT_android.injected.signing.key.password)" = 'fixture-key-password'
+test "$(printenv ORG_GRADLE_PROJECT_android.injected.signing.store.password)" = 'fixture-store-password'
+test "$GRADLE_USER_HOME" = "$(dirname "$PWD")/cache/gradle"
+grep -q 'versionCode 11' app/build.gradle
+mkdir -p app/build/outputs/bundle/release
+printf 'fake AAB' > app/build/outputs/bundle/release/app-release.aab
+printenv ORG_GRADLE_PROJECT_android.injected.signing.store.password
+echo '> Task :app:compileReleaseKotlin FROM-CACHE'
+echo '> Task :app:mergeReleaseResources UP-TO-DATE'
+echo '> Task :app:bundleRelease'
+`,
+      0o700,
+    )
+    await androidCredentials()
+    const base = options()
+    const result = await startBuild({
+      ...base,
+      os: "android",
+      project: await readProject(root),
+      vault,
+      profile: { ...base.profile, autoIncrement: true },
+    }).done
+    expect(result).toMatchObject({
+      state: "ok",
+      buildNumber: 11,
+      cache: { hits: 1, total: 1, savedMs: 0 },
+      steps: [
+        { name: "Prebuild", state: "ok" },
+        { name: "Gradle", state: "ok" },
+      ],
+    })
+    expect(readFileSync(result.artifact ?? "", "utf8")).toBe("fake AAB")
+    expect(result.artifact).toEndWith("/app-release.aab")
+    expect(readFileSync(join(root, "android", "app", "build.gradle"), "utf8")).toContain("versionCode 10")
+    const logs = store.readLog(result.id).map(({ text }) => text)
+    expect(logs).toContain("[redacted]")
+    expect(logs.join("\n")).not.toContain("fixture-store-password")
+    expect(logs.at(-1)).toBe("cache 1/1 hit · saved 0.0s")
+    expect(store.getBuild(result.id)?.cache).toEqual(result.cache)
+  },
+)
+
+test.each([
+  ["jdk", "JDK missing"],
+  ["sdk", "Android SDK missing"],
+])("fails before Expo prebuild when the %s is missing", async (missing, summary) => {
+  rmSync(join(root, missing), { recursive: true })
+  const base = options()
+  const commands: string[][] = []
+  const result = await startBuild({
+    ...base,
+    os: "android",
+    vault,
+    profile: { ...base.profile, env: { ...base.profile.env, HOME: root } },
+    spawn(argv) {
+      commands.push(argv)
+      return exited()
+    },
+  }).done
+  expect(commands).toEqual([])
+  expect(result).toMatchObject({
+    state: "failed",
+    triage: { summary },
+    steps: [
+      { name: "Install dependencies", state: "queued" },
+      { name: "Prebuild", state: "queued" },
+      { name: "Gradle", state: "failed" },
+    ],
+  })
+})
+
+test("reports savings from the last uncached run and leaves disabled builds untracked", async () => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "android"))
+  const base = options()
+  let clock = 0
+  function build(elapsed: number, hit: boolean, enabled = true) {
+    return startBuild({
+      ...base,
+      os: "android",
+      cache: { enabled },
+      profile: {
+        ...base.profile,
+        distribution: "simulator",
+        env: { ...base.profile.env, GRADLE_USER_HOME: join(root, "custom-gradle") },
+      },
+      now: () => clock,
+      spawn(argv, opts) {
+        expect(argv.includes("--build-cache")).toBe(enabled)
+        expect(opts.env?.GRADLE_USER_HOME).toBe(enabled ? join(root, "cache", "gradle") : join(root, "custom-gradle"))
+        clock += elapsed
+        file(join(opts.cwd, "app", "build", "outputs", "bundle", "release", "app-release.aab"))
+        return exited(0, output(hit ? "> Task :app:bundleRelease FROM-CACHE\n" : "> Task :app:bundleRelease\n"))
+      },
+    }).done
+  }
+  expect(await build(3_000, false)).toMatchObject({ state: "ok", cache: { hits: 0, total: 1, savedMs: 0 } })
+  expect(await build(750, true)).toMatchObject({ state: "ok", cache: { hits: 1, total: 1, savedMs: 2_250 } })
+  expect(await build(3_500, true)).toMatchObject({ state: "ok", cache: { hits: 1, total: 1, savedMs: 0 } })
+  expect(await build(4_000, false)).toMatchObject({ state: "ok", cache: { hits: 0, total: 1, savedMs: 0 } })
+  const disabled = await build(6_000, false, false)
+  expect(disabled.state).toBe("ok")
+  expect(disabled.cache).toBeUndefined()
+  expect(store.readLog(disabled.id).some(({ text }) => text.startsWith("cache "))).toBe(false)
+  expect(await build(1_000, true)).toMatchObject({ state: "ok", cache: { hits: 1, total: 1, savedMs: 3_000 } })
+})
+
+test("restores Pods and reuses derived data without running pod install again", async () => {
+  const ios = join(root, "ios")
+  const pods = join(ios, "Pods")
+  file(join(root, "node_modules", ".bin", expo))
+  file(join(ios, "Podfile"), "pod 'Harbor'")
+  const base = options()
+  const commands: string[] = []
+  let clock = 0
+  const build = () =>
+    startBuild({
+      ...base,
+      os: "ios",
+      profile: { ...base.profile, ios: { simulator: true } },
+      now: () => clock,
+      spawn(argv) {
+        commands.push(argv[0] ?? "")
+        if (argv[0] === "pod") {
+          clock += 1000
+          file(join(ios, "Podfile.lock"), "Harbor 1")
+          file(join(pods, "Manifest.lock"), "Harbor 1")
+          file(join(pods, "Harbor", "source"), "source")
+          mkdirSync(join(ios, "Generated.xcworkspace"))
+        }
+        if (argv[0] === "xcodebuild") {
+          const dd = derivedDataPath(join(root, "cache"), root, "Generated", "Release", "iphonesimulator")
+          expect(argv[argv.indexOf("-derivedDataPath") + 1]).toBe(dd)
+          clock += existsSync(dd) ? 1000 : 3000
+          mkdirSync(join(dd, "Build", "Products", "Release-iphonesimulator", "Harbor.app"), { recursive: true })
+        }
+        if (argv[0] === "ditto") file(argv[5] ?? "", "zip")
+        return exited()
+      },
+    }).done
+
+  expect(await build()).toMatchObject({ state: "ok", cache: { hits: 0, total: 2, savedMs: 0 } })
+  rmSync(pods, { recursive: true })
+  expect(await build()).toMatchObject({
+    state: "ok",
+    steps: [
+      { name: "Pods", note: "cached" },
+      { name: "Build", state: "ok" },
+    ],
+    cache: { hits: 2, total: 2, savedMs: 3000 },
+  })
+  expect(readFileSync(join(pods, "Harbor", "source"), "utf8")).toBe("source")
+  expect(commands).toEqual(["pod", "xcodebuild", "ditto", "xcodebuild", "ditto"])
 })

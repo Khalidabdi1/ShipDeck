@@ -68,6 +68,7 @@ export async function buildCommand(args: string[], cwd = process.cwd()): Promise
         profileName,
         profile,
         notify: config.notify,
+        cache: config.cache,
         secrets: await buildSecrets(root, config, profileName),
         runner,
         by: { kind: "human", name: "you" },

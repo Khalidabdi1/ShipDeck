@@ -72,6 +72,8 @@ export function projectFromConfig(root: string, appConfig: unknown, pkgJson: unk
   const pkg = packageSchema.parse(pkgJson)
   const sdk = expoMajor(pkg.dependencies?.expo) ?? expoMajor(pkg.devDependencies?.expo) ?? app.sdkVersion
 
+  const androidVersionCode = buildNumber(app.android?.versionCode)
+
   return {
     name: app.name ?? pkg.name ?? app.slug ?? basename(projectRoot),
     root: projectRoot,
@@ -81,7 +83,8 @@ export function projectFromConfig(root: string, appConfig: unknown, pkgJson: unk
     ...(app.android?.package && { androidPackage: app.android.package }),
     sdk: sdk ?? "",
     version: app.version ?? pkg.version ?? "0.0.0",
-    buildNumber: buildNumber(app.ios?.buildNumber) ?? buildNumber(app.android?.versionCode) ?? 1,
+    buildNumber: buildNumber(app.ios?.buildNumber) ?? androidVersionCode ?? 1,
+    androidVersionCode: androidVersionCode ?? 1,
   }
 }
 

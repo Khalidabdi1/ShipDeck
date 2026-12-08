@@ -78,6 +78,20 @@ export const RULES: Rule[] = [
     },
   },
   {
+    id: "android-jdk-missing",
+    os: "android",
+    pattern:
+      /No Java runtime|Unable to locate a Java Runtime|no ['"]java['"] command could be found|JAVA_HOME is set to an invalid directory/i,
+    explain(_m, ctx) {
+      return {
+        summary: "JDK missing",
+        title: "Gradle can't start Java",
+        cause: `Java could not run on ${ctx.runner}.`,
+        fix: "Install JDK 17 and set JAVA_HOME or add Java to PATH on the runner.",
+      }
+    },
+  },
+  {
     id: "android-sdk-missing",
     os: "android",
     pattern: /SDK location not found|ANDROID_HOME (?:is not set|environment variable)/,
@@ -85,7 +99,7 @@ export const RULES: Rule[] = [
       return {
         summary: "Android SDK missing",
         title: "Gradle can't find the Android SDK",
-        cause: `ANDROID_HOME isn't set on ${ctx.runner}, and there is no local.properties.`,
+        cause: `No Android SDK was found on ${ctx.runner}.`,
         fix: "Install the Android SDK, then set ANDROID_HOME in the runner's shell profile.",
       }
     },

@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 /** Return the ShipDeck data directory for the current process. */
 export function shipdeckHome(): string {
@@ -18,5 +18,5 @@ export function vaultDir(): string {
 
 /** Return the local build cache directory. */
 export function cacheDir(): string {
-  return join(shipdeckHome(), "cache")
+  return resolve(process.env.SHIPDECK_CACHE_DIR || join(shipdeckHome(), "cache"))
 }

@@ -11,6 +11,7 @@ import { vaultDir } from "../core/paths"
 import { openVault } from "../core/vault"
 import type { AppProps } from "../tui/app/App"
 import { BUILD_USAGE, buildCommand } from "./build"
+import { CACHE_USAGE, cacheCommand } from "./cache"
 import { AGENTS_USAGE, agentsCommand, MCP_USAGE, mcpCommand } from "./mcp"
 import { PROJECT_USAGE, projectCommand } from "./projectCommands"
 import { readyRunner } from "./readyRunner"
@@ -39,6 +40,7 @@ export async function run(argv: string[]): Promise<number> {
     console.log(
       [
         BUILD_USAGE,
+        ...CACHE_USAGE,
         ...Object.values(PROJECT_USAGE).flat(),
         ...Object.values(STORE_USAGE).flat(),
         ...[MCP_USAGE, AGENTS_USAGE, RUNNERS_USAGE].flat(),
@@ -50,6 +52,7 @@ export async function run(argv: string[]): Promise<number> {
   }
   if (cmd === "credentials" || cmd === "devices" || cmd === "submit") return storeCommand(cmd, argv.slice(1))
   if (cmd === "build") return buildCommand(argv.slice(1))
+  if (cmd === "cache") return cacheCommand(argv.slice(1))
   if (cmd === "mcp") return mcpCommand(argv.slice(1))
   if (cmd === "agents") return agentsCommand(argv.slice(1))
   if (cmd === "runners") return runnersCommand(argv.slice(1))
@@ -150,6 +153,7 @@ async function openProject(cwd: string): Promise<number> {
         profile,
         secrets: await buildSecrets(root, config, choice.profile),
         notify: config.notify,
+        cache: config.cache,
         runner,
         by: { kind: "human", name: "you" },
       }

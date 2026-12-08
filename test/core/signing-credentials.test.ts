@@ -51,11 +51,11 @@ test("Android keystore uses child env for passwords and a protected temporary fi
     },
   })
   const gradle = await gradleSigningArgs({ vault, workDir: dir })
-  const staged = gradle.args[0]?.split("=")[1]
+  const staged = gradle.env["ORG_GRADLE_PROJECT_android.injected.signing.store.file"]
   if (!staged) throw new Error("Missing keystore path.")
   expect(statSync(staged).mode & 0o777).toBe(0o600)
   expect(readFileSync(staged, "utf8") === bytes).toBe(true)
-  expect(gradle.args.some((arg) => arg.includes(storePassword) || arg.includes(keyPassword))).toBe(false)
+  expect(gradle.env["ORG_GRADLE_PROJECT_android.injected.signing.key.alias"]).toBe("upload")
   expect(gradle.env["ORG_GRADLE_PROJECT_android.injected.signing.store.password"] === storePassword).toBe(true)
   expect(gradle.env["ORG_GRADLE_PROJECT_android.injected.signing.key.password"] === keyPassword).toBe(true)
   const rows = JSON.stringify(credentialRows(vault))

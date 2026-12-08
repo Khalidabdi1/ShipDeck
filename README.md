@@ -156,6 +156,8 @@ In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` 
 | `shipdeck mcp` | MCP server for coding agents; store submits and production publishes wait for you |
 | `shipdeck agents` | Add, list or revoke agent tokens |
 | `shipdeck runners` | List and check ssh build machines |
+| `shipdeck cache [--json]` | Inspect local build cache sizes |
+| `shipdeck cache clear [--kind <kind>]` | Clear all or one kind of local build cache |
 
 ### Store API keys
 
@@ -185,7 +187,8 @@ Simulator builds and OTA updates need no keys.
 
 ## Configuration
 
-Put `shipdeck.json` at the root of your Expo project. Profiles can inherit settings with
+See the [configuration guide](docs/CONFIG.md) for all settings and a complete example for TestFlight
+and Google Play. Put `shipdeck.json` at the root of your Expo project. Profiles can inherit settings with
 `extends`. Here, `preview` inherits the internal distribution setting from `development`.
 
 ```json

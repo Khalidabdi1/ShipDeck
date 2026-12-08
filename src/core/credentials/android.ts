@@ -50,8 +50,9 @@ export async function gradleSigningArgs({ vault, workDir }: { vault: Vault; work
   try {
     writeFileSync(file, Buffer.from(keystore.bytes, "base64"), { mode: 0o600, flag: "wx" })
     return {
-      args: [`-Pandroid.injected.signing.store.file=${file}`, `-Pandroid.injected.signing.key.alias=${keystore.alias}`],
       env: {
+        "ORG_GRADLE_PROJECT_android.injected.signing.store.file": file,
+        "ORG_GRADLE_PROJECT_android.injected.signing.key.alias": keystore.alias,
         "ORG_GRADLE_PROJECT_android.injected.signing.store.password": keystore.storePassword,
         "ORG_GRADLE_PROJECT_android.injected.signing.key.password": keystore.keyPassword,
       },

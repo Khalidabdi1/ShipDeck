@@ -186,7 +186,7 @@ function discard() {
 
 /** The rsync mirror excludes node_modules, so plan an install even when the local tree has Expo. */
 export function planSshBuild(options: BuildPlanOptions): PlannedStep[] {
-  const steps = planBuild(options)
+  const steps = planBuild({ ...options, cache: { enabled: false } })
   if (steps[0]?.name === "Install dependencies") return steps
   const has = (lock: string) => existsSync(join(options.root, lock))
   const argv =

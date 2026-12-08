@@ -23,6 +23,7 @@ export interface Project {
   bundleId: string
   iosBundleId?: string
   androidPackage?: string
+  androidVersionCode?: number
   sdk: string
   version: string
   buildNumber: number

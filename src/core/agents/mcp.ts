@@ -132,6 +132,7 @@ function makeTools({
             runner,
             secrets,
             notify: settings.notify,
+            cache: settings.cache,
             by,
           })
           active.set(handle.build.id, handle)

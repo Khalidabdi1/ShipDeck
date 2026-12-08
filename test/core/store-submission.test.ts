@@ -134,8 +134,9 @@ test("ASC errors preserve title and detail while redacting the bearer token", as
 
 test.each([
   { ext: "aab", fail: false },
+  { ext: "aab", fail: true },
   { ext: "apk", fail: true },
-])("Google Play edit flow ($ext)", async ({ ext, fail }) => {
+])("Google Play edit flow ($ext, failure=$fail)", async ({ ext, fail }) => {
   const { dir, vault } = await fixture()
   const path = join(dir, `app.${ext}`)
   writeFileSync(path, "artifact")

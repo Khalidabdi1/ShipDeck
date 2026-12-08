@@ -156,13 +156,23 @@ test.skipIf(process.platform === "win32")(
       ...process.env,
       SHIPDECK_HOME: join(root, "home"),
       SHIPDECK_TEST_HASH: "original",
+      JAVA_HOME: join(root, "jdk"),
+      ANDROID_HOME: join(root, "sdk"),
       SHIPDECK_VAULT_KEY: await generateX25519Identity(),
     }
     const call = (...args: string[]) => command(root, settings, ...args)
     try {
       const bin = join(root, "node_modules", ".bin")
       const android = join(root, "android")
-      await Promise.all([mkdir(bin, { recursive: true }), mkdir(android)])
+      await Promise.all([
+        mkdir(bin, { recursive: true }),
+        mkdir(android),
+        mkdir(join(settings.JAVA_HOME, "bin"), { recursive: true }),
+        mkdir(join(settings.ANDROID_HOME, "platforms", "android-35"), { recursive: true }),
+      ])
+      await writeFile(join(settings.JAVA_HOME, "bin", "java"), `#!/bin/sh\necho 'openjdk version "17"' >&2\n`, {
+        mode: 0o700,
+      })
       await writeFile(join(root, "app.json"), '{"expo":{"version":"1.0.0","runtimeVersion":"1.0.0"}}')
       await writeFile(join(root, "package.json"), "{}")
       await writeFile(
@@ -172,6 +182,7 @@ test.skipIf(process.platform === "win32")(
           runners: [],
           updates: { storage: "folder:.shipdeck/files", url: "https://updates.example.test" },
           notify: [{ url: "vault:missing-target" }],
+          cache: { enabled: false },
         }),
       )
       await writeFile(
@@ -224,7 +235,9 @@ printf '{"fileMetadata":{"android":{"bundle":"android.hbc","assets":[]}}}' > "$5
       )
       const result = await call("build", "-p", "android", "--profile", "preview", "--json")
       expect(result).toMatchObject({ code: 0 })
-      const buildId = JSON.parse(result.stdout).id
+      const build = JSON.parse(result.stdout)
+      expect(build.cache).toBeUndefined()
+      const buildId = build.id
       expect(await readBaseline(root, buildId)).toEqual({
         buildNumber: 1,
         fingerprint: "original",
@@ -494,6 +507,40 @@ test("store commands verify credentials, register a device, and record approved 
       if (previous[key] === undefined) delete process.env[key]
       else process.env[key] = previous[key]
     }
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("cache reports and clears only recognized kinds outside an Expo project", async () => {
+  const root = await mkdtemp(join(tmpdir(), "shipdeck-cache-cli-"))
+  try {
+    const dir = join(root, "cache override")
+    const settings = { ...process.env, SHIPDECK_CACHE_DIR: dir }
+    const call = (...args: string[]) => command(root, settings, "cache", ...args)
+    for (const kind of ["gradle", "pods", "derived", "unrelated"]) {
+      await mkdir(join(dir, kind), { recursive: true })
+      await writeFile(join(dir, kind, "entry"), kind)
+    }
+    const listing = await call("--json")
+    expect(listing.code).toBe(0)
+    expect(JSON.parse(listing.stdout)).toEqual({
+      directory: dir,
+      kinds: {
+        gradle: { bytes: 6, partial: false },
+        pods: { bytes: 4, partial: false },
+        derived: { bytes: 7, partial: false },
+      },
+    })
+    const pods = await call("clear", "--kind", "pods", "--json")
+    expect(pods.code).toBe(0)
+    expect(JSON.parse(pods.stdout)).toEqual({ directory: dir, removed: ["pods"] })
+    expect((await call("clear", "--kind", "../unrelated")).code).toBe(2)
+    const remaining = await call("clear", "--json")
+    expect(remaining.code).toBe(0)
+    expect(JSON.parse(remaining.stdout)).toEqual({ directory: dir, removed: ["gradle", "derived"] })
+    expect(await readFile(join(dir, "unrelated", "entry"), "utf8")).toBe("unrelated")
+    expect(JSON.parse((await call("clear", "--json")).stdout).removed).toEqual([])
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })

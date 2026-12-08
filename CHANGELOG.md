@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Cache Gradle builds, CocoaPods sandboxes, and Xcode derived data on local runners. Show cache hits and estimated time saved in build logs, and inspect or clear local caches with `shipdeck cache`.
+- Check Java and the Android SDK before local Expo builds, and pass Android signing properties to Gradle through the environment. Document the Expo configuration for TestFlight and Google Play.
+
 - Manage vault-backed signing and store credentials, register iOS devices, and submit builds to App Store Connect or Google Play from the CLI and terminal UI. Sign iOS device archives and Android release builds locally, with setup commands in the build failure card when signing credentials are missing.
 
 - Publish fingerprint-guarded Expo updates to a folder or S3, serve Expo manifests and assets, and change rollouts or roll back from the CLI and terminal UI. Successful local builds save a fingerprint when Expo's fingerprint tooling is installed.

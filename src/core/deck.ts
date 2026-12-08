@@ -1,11 +1,13 @@
-import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync } from "node:fs"
+import { androidSdk, javaVersion, latestAndroidPlatform } from "./build/android"
+import { cacheSize } from "./build/cache"
 import { defaultConfig, readConfig, resolveProfile, type ShipdeckConfig } from "./config"
 import { signingMetadata, storeAccountRows } from "./credentials/accounts"
 import { credentialRows } from "./credentials/ios"
 import { listEnv } from "./env"
 import type { ConfigEntry, Deck, Runner } from "./model"
 import { notifyTargets } from "./notify"
+import { cacheDir } from "./paths"
 import { findProjectRoot, readProject } from "./project"
 import { commitsSince, lastReleaseTag, pickedByDefault, storeText } from "./releasenotes"
 import type { Store } from "./store"
@@ -40,19 +42,6 @@ function linuxVersion(): string | undefined {
   }
 }
 
-/** Highest installed Android platform, e.g. "36" from $ANDROID_HOME/platforms/android-36. */
-function latestAndroidPlatform(sdkRoot: string): string | undefined {
-  try {
-    const levels = readdirSync(join(sdkRoot, "platforms"))
-      .map((d) => /^android-(\d+)/.exec(d)?.[1])
-      .filter((v): v is string => v !== undefined)
-      .map(Number)
-    return levels.length ? String(Math.max(...levels)) : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /** Disk usage of the volume holding `path`, from `df -k`. */
 function diskUsage(path: string): Runner["disk"] {
   const out = probe(["df", "-k", path])?.split("\n")[1]?.trim().split(/\s+/)
@@ -66,13 +55,13 @@ export function probeLocalRunner(): Runner {
   const os = process.platform === "darwin" ? "macos" : "linux"
   const osVersion = os === "macos" ? probe(["sw_vers", "-productVersion"]) : linuxVersion()
   const xcode = os === "macos" ? probe(["xcodebuild", "-version"])?.match(/^Xcode\s+(\S+)/m)?.[1] : undefined
-  const jdk = probe(["java", "-version"])?.match(/\bversion\s+"([^"]+)"/)?.[1]
+  const jdk = javaVersion()
   const node = probe(["node", "--version"])?.replace(/^v/, "")
   const chip =
     os === "macos" ? probe(["sysctl", "-n", "machdep.cpu.brand_string"])?.replace(/^Apple\s+/, "") : undefined
   const cocoapods = os === "macos" ? probe(["pod", "--version"]) : undefined
-  const sdkRoot = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT
-  const androidSdk = sdkRoot ? latestAndroidPlatform(sdkRoot) : undefined
+  const sdkRoot = androidSdk()
+  const sdkLevel = sdkRoot ? latestAndroidPlatform(sdkRoot) : undefined
   const disk = diskUsage("/")
 
   return {
@@ -86,7 +75,8 @@ export function probeLocalRunner(): Runner {
     ...(node && { node }),
     ...(chip && { chip }),
     ...(cocoapods && { cocoapods }),
-    ...(androidSdk && { androidSdk }),
+    ...(sdkLevel && { androidSdk: sdkLevel }),
+    cacheBytes: cacheSize(cacheDir()).bytes,
     ...(disk && { disk }),
     online: true,
     busy: 0,

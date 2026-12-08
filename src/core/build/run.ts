@@ -14,14 +14,17 @@ import { signingMetadata } from "../credentials/accounts"
 import { androidKeystoreName, androidSigningScope, gradleSigningArgs } from "../credentials/android"
 import type { SigningSpawn } from "../credentials/command"
 import { hasIosSigning, installSigning } from "../credentials/ios"
+import { duration } from "../duration"
 import type { Actor, Build, BuildStep, LogLine, Runner } from "../model"
 import { notify, notifyTargets } from "../notify"
-import { vaultDir } from "../paths"
+import { cacheDir, vaultDir } from "../paths"
 import { runGit } from "../releasenotes"
 import { createSshBuildSpawn, planSshBuild } from "../runners/ssh"
 import type { Store } from "../store"
 import { hasFingerprintTool, projectFingerprint, saveBaseline } from "../updates/fingerprint"
 import { openVault, type Vault } from "../vault"
+import { androidSdk, javaVersion } from "./android"
+import { derivedDataPath, gradleCacheReport, podsCache } from "./cache"
 import { type BuildPlanOptions, buildDirectory, type PlannedStep, planBuild } from "./plan"
 import { matchRule, type TriageContext, triage } from "./triage"
 
@@ -198,7 +201,9 @@ export function startBuild({
   // Vault secrets never leave this machine; an SSH runner keeps its own env and signing setup.
   if (ssh && Object.keys(secrets).length) throw new Error("Configure this profile's secrets on the SSH runner itself")
   const { project, profile, profileName, os } = options
-  const root = resolve(options.root)
+  const root = realpathSync(resolve(options.root))
+  const cache = options.cache?.enabled === false ? undefined : { hits: 0, total: 0, savedMs: 0 }
+  const cacheRoot = cache && !ssh ? cacheDir() : undefined
   const bundleId = project.iosBundleId ?? (project.androidPackage ? "" : project.bundleId)
   const exportMethod = profile.ios?.exportMethod ?? (profile.distribution === "store" ? "app-store-connect" : "ad-hoc")
   const requiresIosSigning = os === "ios" && !profile.ios?.simulator && profile.distribution !== "simulator"
@@ -208,15 +213,16 @@ export function startBuild({
     os === "ios"
       ? `shipdeck credentials ios generate --bundle-id ${bundleId || "<bundle-id>"}${iosKind === "internal" ? " --distribution internal" : ""}`
       : "shipdeck credentials android import --keystore <path> --alias <alias>"
-  const queued = (ssh ? planSshBuild : planBuild)({ root, project, profile, profileName, os })
+  const queued = (ssh ? planSshBuild : planBuild)({ root, project, profile, profileName, os, cache: options.cache })
+  const buildNumber = os === "android" ? (project.androidVersionCode ?? project.buildNumber) : project.buildNumber
   const initial = store.insertBuild({
     os,
     profile: profileName,
     runner: runner.id,
     by,
     version: project.version,
-    projectRoot: realpathSync(root),
-    buildNumber: project.buildNumber + Number(profile.autoIncrement ?? false),
+    projectRoot: root,
+    buildNumber: buildNumber + Number(profile.autoIncrement ?? false),
     commit: "",
     branch: "",
     createdAt: now(),
@@ -232,7 +238,11 @@ export function startBuild({
   const steps = queued.map((step) => ({
     ...step,
     argv: step.argv.map((arg) => (arg.startsWith(templateDir) ? dir + arg.slice(templateDir.length) : arg)),
-    env: { ...step.env, ...secrets },
+    env: {
+      ...step.env,
+      ...secrets,
+      ...(step.cacheKind === "gradle" && { GRADLE_USER_HOME: step.env?.GRADLE_USER_HOME }),
+    },
     artifactGlob: step.artifactGlob?.replace(templateDir, dir),
   }))
   const secretValues = new Set(
@@ -275,7 +285,7 @@ export function startBuild({
     })
   }
 
-  async function command(step: PlannedStep, argv = step.argv): Promise<void> {
+  async function command(step: PlannedStep, argv = step.argv, observeOutput?: (line: string) => void): Promise<void> {
     log("step", argv.join(" "))
     if (build.state !== "running") return
     const running = remote
@@ -299,7 +309,10 @@ export function startBuild({
     const stdout = running.stdout.getReader()
     const stderr = running.stderr.getReader()
     const results = await Promise.allSettled([
-      readLines(stdout, (line) => log("out", line)),
+      readLines(stdout, (line) => {
+        observeOutput?.(line)
+        log("out", line)
+      }),
       readLines(stderr, (line) => log("err", line)),
       running.exited.then(async (code) => {
         clearTimeout(killTimer)
@@ -323,17 +336,19 @@ export function startBuild({
   let artifact: string | undefined
   let iosSigning: IosSigning | undefined
   let androidSigning: Awaited<ReturnType<typeof gradleSigningArgs>> | undefined
-  async function runStep(step: PlannedStep): Promise<string | undefined> {
+  let sdkRoot: string | undefined
+  async function runStep(step: PlannedStep): Promise<{ note?: string; hit?: boolean }> {
     if (remote) {
       await command(step)
       const glob = remote.artifactGlob(step)
       if (glob && build.state === "running") artifact = findArtifact(glob, false)
-      return
+      return {}
     }
     const skip = (reason: string) => {
       log("out", reason)
-      return reason
+      return { note: reason }
     }
+    const pods = cacheRoot && step.cacheKind === "pods" ? podsCache(cacheRoot, root, step.cwd) : undefined
     switch (step.name) {
       case "Install dependencies":
         if (existsSync(expoPath)) return skip("Expo dependencies are already installed")
@@ -343,6 +358,14 @@ export function startBuild({
         break
       case "Pods":
         if (!existsSync(join(step.cwd, "Podfile"))) return skip("No Podfile found")
+        if (cache && pods) {
+          cache.total++
+          const reused = await pods.reuse().catch(() => false)
+          // CocoaPods integrates the workspace outside Pods/. A regenerated native project
+          // still needs pod install to recreate its workspace even if the sandbox was restored.
+          if (reused && readdirSync(step.cwd).some((entry) => entry.endsWith(".xcworkspace")))
+            return { ...skip("cached"), hit: true }
+        }
         break
       case "Archive":
         iosSigning = await installSigning({
@@ -361,8 +384,9 @@ export function startBuild({
       case "Gradle": {
         if (!requiresAndroidSigning) break
         androidSigning = await gradleSigningArgs({ vault: vault ?? (await openVault(vaultDir())), workDir: dir })
-        for (const secret of Object.values(androidSigning.env)) {
-          for (const line of secret.split(/\r?\n/)) if (line) secretValues.add(line)
+        for (const [key, value] of Object.entries(androidSigning.env)) {
+          if (!key.endsWith(".password") && !key.endsWith(".file")) continue
+          for (const line of value.split(/\r?\n/)) if (line) secretValues.add(line)
         }
         break
       }
@@ -371,7 +395,29 @@ export function startBuild({
       step.name === "Gradle" && profile.autoIncrement ? patchVersionCode(root, initial.buildNumber, skip) : undefined
     try {
       const simulator = step.name === "Build"
-      const argv = simulator || step.name === "Archive" ? workspaceArguments(step, profile.ios?.scheme) : step.argv
+      let argv = simulator || step.name === "Archive" ? workspaceArguments(step, profile.ios?.scheme) : step.argv
+      let glob = step.artifactGlob
+      let hit: boolean | undefined
+      if (cache && cacheRoot && step.cacheKind === "derived") {
+        const pathIndex = argv.indexOf("-derivedDataPath") + 1
+        const originalPath = argv[pathIndex]
+        const scheme = argv[4]
+        const configuration = argv[6]
+        if (originalPath && scheme && configuration) {
+          // The workspace discovered after prebuild may have a different default scheme.
+          const path = derivedDataPath(
+            cacheRoot,
+            root,
+            scheme,
+            configuration,
+            simulator ? "iphonesimulator" : "iphoneos",
+          )
+          argv = argv.map((arg, at) => (at === pathIndex ? path : arg))
+          if (glob?.startsWith(originalPath)) glob = path + glob.slice(originalPath.length)
+          cache.total++
+          hit = statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
+        }
+      }
       if (step.name === "Archive" && iosSigning) {
         // A workspace-wide provisioning UUID would also apply to CocoaPods targets.
         // Xcode gives -xcconfig precedence and expands the lookup for each bundle ID.
@@ -399,13 +445,27 @@ export function startBuild({
           step,
           argv.filter((arg) => arg !== "-allowProvisioningUpdates"),
         )
-      } else if (step.name === "Gradle" && androidSigning) {
-        await command({ ...step, env: { ...step.env, ...androidSigning.env } }, [...argv, ...androidSigning.args])
+      } else if (step.name === "Gradle") {
+        const report = cache && step.cacheKind === "gradle" ? gradleCacheReport() : undefined
+        if (cache && report) cache.total++
+        const env = { ...step.env, ANDROID_HOME: sdkRoot, ANDROID_SDK_ROOT: sdkRoot, ...androidSigning?.env }
+        if (androidSigning) {
+          // On Linux /bin/sh may discard the dotted names Gradle uses for project properties.
+          if (process.platform === "linux") argv = ["bash", ...argv]
+          argv = [...argv, "--no-configuration-cache"]
+        }
+        await command({ ...step, env }, argv, report?.read)
+        hit = report?.hit()
       } else {
         await command(step, argv)
       }
-      if (build.state === "canceled" || !step.artifactGlob) return
-      const output = findArtifact(step.artifactGlob, simulator)
+      if (build.state !== "running") return {}
+      if (pods) {
+        await pods.save().catch(() => {})
+        hit = false
+      }
+      if (!glob) return { hit }
+      const output = findArtifact(glob, simulator)
       if (simulator) {
         const zip = join(dir, `${basename(output)}.zip`)
         await command(step, ["ditto", "-c", "-k", "--keepParent", output, zip])
@@ -418,6 +478,7 @@ export function startBuild({
       } else {
         artifact = output
       }
+      return { hit }
     } finally {
       restore?.()
     }
@@ -428,6 +489,14 @@ export function startBuild({
     let completed = 0
     try {
       if (build.state === "canceled") return build
+      if (!remote && os === "android") {
+        const native = join(root, os)
+        const env = { ...process.env, ...profile.env, ...secrets }
+        index = steps.findIndex(({ name }) => name === "Gradle")
+        if (!javaVersion(env, existsSync(native) ? native : root)) throw new Error("No Java runtime found")
+        sdkRoot = androidSdk(env, native)
+        if (!sdkRoot) throw new Error("SDK location not found")
+      }
       if (
         !remote &&
         requiresIosSigning &&
@@ -461,10 +530,20 @@ export function startBuild({
           index = at
           stepStartedAt = now()
           updateStep("running")
-          const note = await runStep(step)
+          const { note, hit } = await runStep(step)
           if (build.state !== "running") return
           completed++
           updateStep("ok", note)
+          if (cache && hit !== undefined) {
+            const elapsed = build.steps[at]?.durationMs ?? 0
+            if (hit) {
+              cache.hits++
+              const baseline = store.uncachedStepDuration(root, os, step.name)
+              if (baseline !== undefined) cache.savedMs += Math.max(0, baseline - elapsed)
+            } else {
+              store.recordUncachedStep(root, os, step.name, elapsed)
+            }
+          }
           progressTimer ??= setTimeout(() => {
             progressTimer = undefined
             update({ progress: Math.round((completed / steps.length) * 100) })
@@ -495,7 +574,7 @@ export function startBuild({
           if (build.state === "running") log("err", "Could not save the Expo fingerprint baseline for OTA updates.")
         }
       }
-      if (build.state === "running") update({ state: "ok", progress: 100, finishedAt: now(), artifact })
+      if (build.state === "running") update({ state: "ok", progress: 100, finishedAt: now(), artifact, cache })
     } catch (error) {
       if (build.state !== "running") return build
       const name = build.steps[index]?.name ?? "Build"
@@ -506,6 +585,7 @@ export function startBuild({
       update({
         state: "failed",
         finishedAt: now(),
+        cache,
         progress: Math.round((completed / steps.length) * 100),
         // Known rules over the whole log, then the generic fallback over its tail.
         triage:
@@ -548,7 +628,12 @@ export function startBuild({
 
   return {
     build: initial,
-    done: done.then(async (finished) => {
+    done: done.then(async () => {
+      if (cache) {
+        const summary = log("out", `cache ${cache.hits}/${cache.total} hit · saved ${duration(cache.savedMs)}`)
+        if (build.triage) update({ triage: { ...build.triage, logTotal: summary.n } })
+      }
+      const finished = build
       await notify(finished.state === "ok" ? "build.ok" : "build.failed", finished, notifyTargets(notifications)).catch(
         () => {},
       )
@@ -560,6 +645,7 @@ export function startBuild({
       update({
         state: "canceled",
         finishedAt: now(),
+        cache,
         steps: build.steps.map((step) =>
           step.state === "running" ? { ...step, state: "canceled", durationMs: now() - stepStartedAt } : step,
         ),

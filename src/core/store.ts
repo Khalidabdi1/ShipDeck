@@ -1,7 +1,18 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
-import type { Agent, AgentSession, Approval, Build, Channel, LogLine, SessionEvent, Submission, Update } from "./model"
+import type {
+  Agent,
+  AgentSession,
+  Approval,
+  Build,
+  Channel,
+  LogLine,
+  Os,
+  SessionEvent,
+  Submission,
+  Update,
+} from "./model"
 import { dbPath } from "./paths"
 
 const migrations = [
@@ -61,6 +72,12 @@ const migrations = [
   ALTER TABLE approvals ADD COLUMN expiresAt INTEGER;
   ALTER TABLE approvals ADD COLUMN status TEXT CHECK (status IN ('approved', 'denied', 'expired'));
   ALTER TABLE approvals ADD COLUMN approvedBy TEXT;
+  `,
+  `
+  CREATE TABLE uncached_build_steps (
+    projectRoot TEXT NOT NULL, os TEXT NOT NULL, step TEXT NOT NULL, durationMs INTEGER NOT NULL,
+    PRIMARY KEY (projectRoot, os, step)
+  );
   `,
 ]
 
@@ -161,6 +178,9 @@ export interface Store {
   insertBuild(build: Omit<Build, "id">): Build
   /** Patch an existing build. Set optional fields to undefined to clear them. */
   updateBuild(id: number, patch: Partial<Omit<Build, "id">>): Build | undefined
+  /** Most recent successful cache miss for this native build step. */
+  uncachedStepDuration(projectRoot: string, os: Os, step: string): number | undefined
+  recordUncachedStep(projectRoot: string, os: Os, step: string, durationMs: number): void
   /** List up to 50 builds by default, newest first. */
   listBuilds(limit?: number): Build[]
   /** Count running builds assigned to the runner, including those outside the recent history. */
@@ -361,6 +381,14 @@ function prepareStore(db: Database): Store {
   `)
   const deleteEvents = db.query("DELETE FROM session_events WHERE session_id = ?")
 
+  const uncachedStep = db.query<{ durationMs: number }, [string, Os, string]>(
+    "SELECT durationMs FROM uncached_build_steps WHERE projectRoot = ? AND os = ? AND step = ?",
+  )
+  const recordUncachedStep = db.query(`
+    INSERT INTO uncached_build_steps (projectRoot, os, step, durationMs) VALUES (?, ?, ?, ?)
+    ON CONFLICT (projectRoot, os, step) DO UPDATE SET durationMs = excluded.durationMs
+  `)
+
   function appendSessionEvent(sessionId: string, event: SessionEvent): void {
     insertEvent.run(sessionId, event.at, event.state, event.tool, event.text, event.note ?? null)
   }
@@ -373,6 +401,10 @@ function prepareStore(db: Database): Store {
     transaction: (work) => db.transaction(work).immediate(),
     insertBuild: (build) => builds.insert(build),
     updateBuild: builds.update,
+    uncachedStepDuration: (root, os, step) => uncachedStep.get(root, os, step)?.durationMs,
+    recordUncachedStep: (root, os, step, durationMs) => {
+      recordUncachedStep.run(root, os, step, durationMs)
+    },
     listBuilds: (limit = 50) => builds.list(limit),
     countRunningBuilds: (runner) => runningBuilds.get(runner)?.count ?? 0,
     appendLog(buildId, stream, text) {
