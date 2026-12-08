@@ -1,5 +1,8 @@
 import { join } from "node:path"
 import pkg from "../../package.json" with { type: "json" }
+import type { RunningBuild } from "../core/build/run"
+import type { AppProps } from "../tui/app/App"
+import { BUILD_USAGE, buildCommand } from "./build"
 
 export const VERSION: string = pkg.version
 
@@ -11,8 +14,10 @@ export async function run(argv: string[]): Promise<number> {
   }
   if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     console.log("shipdeck: self-hosted EAS for Expo. Run `shipdeck` in an Expo project to open the deck.")
+    console.log(BUILD_USAGE)
     return 0
   }
+  if (cmd === "build") return buildCommand(argv.slice(1))
   if (cmd === "--demo") {
     const { demoDeck } = await import("../core/demo")
     const { openDeck } = await import("../tui/run")
@@ -25,30 +30,79 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function openProject(cwd: string): Promise<number> {
-  const { findProjectRoot, projectConfigFile } = await import("../core/project")
+  const { findProjectRoot, projectConfigFile, readProject } = await import("../core/project")
   const root = findProjectRoot(cwd)
   if (!root) {
     console.error(`No Expo project found from ${cwd}. Try shipdeck --demo.`)
     return 1
   }
 
-  const { loadDeck } = await import("../core/deck")
+  const { loadConfig, loadDeck } = await import("../core/deck")
+  const { startBuild, startBuildAll } = await import("../core/build/run")
+  const { defaultConfig, resolveProfile, writeConfig } = await import("../core/config")
   const { openStore } = await import("../core/store")
   const { openDeck } = await import("../tui/run")
   const store = openStore()
+  const active = new Map<number, RunningBuild>()
+  let closing = false
   try {
-    const onReload = () => loadDeck({ cwd: root, store })
-    const readBuildLog = (id: number, full: boolean) => (full ? store.readLog(id) : store.tailLog(id))
+    const deck = await loadDeck({ cwd: root, store })
+    let snapshot = deck
+    const onReload = async (buildsOnly?: boolean) => {
+      if (!buildsOnly) {
+        snapshot = await loadDeck({ cwd: root, store })
+        return snapshot
+      }
+      const builds = store.listBuilds()
+      return {
+        ...snapshot,
+        builds,
+        logs: Object.fromEntries(builds.map(({ id }) => [id, store.tailLog(id, 400)])),
+        now: Date.now(),
+      }
+    }
+    const onStartBuild: NonNullable<AppProps["onStartBuild"]> = async (choice) => {
+      const os = choice.platform
+      if (os !== "ios" && os !== "android" && os !== "all") throw new Error("Choose a platform")
+      const [project, { config }] = await Promise.all([readProject(root), loadConfig(root)])
+      if (closing) return
+      const profile = resolveProfile(config, choice.profile)
+      const runner = snapshot.runners.find((runner) => runner.id === choice.runner && runner.kind === "local")
+      if (!runner) throw new Error("Starting builds on SSH runners isn't available yet")
+      const options: Parameters<typeof startBuildAll>[0] = {
+        store,
+        root,
+        project,
+        profileName: choice.profile,
+        profile,
+        secrets: await (await import("../core/env")).buildSecrets(root, config, choice.profile),
+        runner,
+        by: { kind: "human", name: "you" },
+      }
+      const handles = os === "all" ? startBuildAll(options) : [startBuild({ ...options, os })]
+      for (const handle of handles) {
+        active.set(handle.build.id, handle)
+        const forget = () => active.delete(handle.build.id)
+        void handle.done.then(forget, forget)
+      }
+      return handles.map(({ build }) => build)
+    }
+    const onCancelBuild = (id: number) => {
+      const handle = active.get(id)
+      handle?.cancel()
+      return handle !== undefined
+    }
+    const readBuildLog = (id: number, full: boolean) => (full ? store.readLog(id) : store.tailLog(id, 400))
     const onPauseAgent = (id: string, paused: boolean) => store.updateAgent(id, { paused })
-    const deck = await onReload()
+    // openDeck forwards its options to App.
+    const buildActions = { onReload, onPauseAgent, readBuildLog, onStartBuild, onCancelBuild }
     const firstRun = deck.config.every((entry) => entry.source !== "shipdeck.json")
     if (!firstRun) {
-      await openDeck(deck, { onReload, onPauseAgent, readBuildLog })
+      await openDeck(deck, buildActions)
       return 0
     }
 
     const { easToShipdeck, readEasJson } = await import("../core/eas")
-    const { defaultConfig, resolveProfile, writeConfig } = await import("../core/config")
     let imported: ReturnType<typeof easToShipdeck>["config"] | undefined
     if (await Bun.file(join(root, "eas.json")).exists()) {
       try {
@@ -64,9 +118,7 @@ async function openProject(cwd: string): Promise<number> {
     }
     await openDeck(deck, {
       firstRun,
-      onReload,
-      onPauseAgent,
-      readBuildLog,
+      ...buildActions,
       onFirstRunContinue: async (choice) => {
         const config =
           choice === "import"
@@ -80,6 +132,9 @@ async function openProject(cwd: string): Promise<number> {
     })
     return 0
   } finally {
+    closing = true
+    for (const handle of active.values()) handle.cancel()
+    await Promise.allSettled([...active.values()].map(({ done }) => done))
     store.close()
   }
 }

@@ -293,3 +293,57 @@ test("long release notes keep the selected commit and the store count visible", 
     expect(frame()).toContain(`${storeLength(text)} / 500`)
   })
 })
+
+test("a real local build starts from the picker, polls logs, cancels, and retries the same profile", async () => {
+  const deck = { ...demoDeck(), demo: false, builds: [], logs: {} }
+  const sample = demoDeck().builds[0]
+  if (!sample) throw new Error("Missing build fixture")
+  const choices: { platform: string; profile: string }[] = []
+  const first = { ...sample, id: 100, os: "android" as const, runner: "local", progress: 0 }
+  let current = first
+  await withDeck(
+    {
+      deck,
+      async onStartBuild(choice) {
+        choices.push(choice)
+        return [current]
+      },
+      async onReload() {
+        return {
+          ...deck,
+          builds: [current],
+          logs: {
+            [current.id]: [{ at: deck.now, stream: "out", text: "Live Gradle output" }],
+          },
+        }
+      },
+      onCancelBuild(id) {
+        expect(id).toBe(first.id)
+        current = { ...current, state: "canceled" }
+        return true
+      },
+    },
+    async ({ frame, press, advance }) => {
+      await press("n", "ARROW_LEFT", "ARROW_UP", "RETURN")
+      expect(frame()).toContain("Started #100 (android)")
+      expect(frame()).toContain("Builds (1)")
+      await press("RETURN")
+      current = { ...current, progress: 50 }
+      await advance(1_000)
+      expect(frame()).toContain("50%")
+      expect(frame()).toContain("Live Gradle output")
+      await press("c")
+      expect(frame()).toContain("Canceled build #100")
+      await advance(1_000)
+      await press("ESCAPE")
+      expect(frame()).toContain("canceled")
+      current = { ...first, id: 101 }
+      await press("r")
+      expect(frame()).toContain("Started #101 (android)")
+      expect(choices.map(({ platform, profile }) => ({ platform, profile }))).toEqual([
+        { platform: "android", profile: first.profile },
+        { platform: first.os, profile: first.profile },
+      ])
+    },
+  )
+})

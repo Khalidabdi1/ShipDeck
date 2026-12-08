@@ -38,7 +38,9 @@ export interface AppProps {
   initialSection?: SectionId
   firstRun?: boolean
   openEditor?: (path: string) => Promise<void>
-  onReload?: () => Promise<Deck>
+  onReload?: (buildsOnly?: boolean) => Promise<Deck>
+  onStartBuild?: (choice: NewBuildState) => Promise<void> | Promise<readonly Build[] | undefined>
+  onCancelBuild?: (id: number) => boolean
   onPauseAgent?: (agentId: string, paused: boolean) => Agent | undefined
   readBuildLog?: (id: number, full: boolean) => LogLine[]
   schedule?: typeof scheduleTimeout
@@ -93,6 +95,8 @@ export function App({
   onFirstRunContinue,
   openEditor,
   onReload,
+  onStartBuild,
+  onCancelBuild,
   onPauseAgent,
   readBuildLog,
   schedule = scheduleTimeout,
@@ -118,6 +122,7 @@ export function App({
   const [reveal, setReveal] = useState<{ name: string }>()
   const keyCount = useRef(0)
   const editing = useRef(false)
+  const startingBuild = useRef(false)
   useEffect(() => flash && schedule(() => setFlash(undefined), FLASH_DURATION), [flash, schedule])
   useEffect(() => reveal && schedule(() => setReveal(undefined), REVEAL_DURATION), [reveal, schedule])
   const [envProfile, setEnvProfile] = useState<string | null>(() =>
@@ -193,6 +198,77 @@ export function App({
     })
   }
 
+  const startLocalBuild = async (choice: NewBuildState) => {
+    if (!onStartBuild || choice.runner !== "local") return planned("Starting builds")
+    if (!choice.profile) return report("warn", "Choose a profile")
+    if (startingBuild.current) return
+    startingBuild.current = true
+    try {
+      const previousIds = new Set(deck.builds.map(({ id }) => id))
+      const started = await onStartBuild(choice)
+      let builds = started ?? []
+      if (started) {
+        setConfiguredDeck((previous) => {
+          const current = previous ?? initialDeck
+          const existing = new Set(current.builds.map(({ id }) => id))
+          return { ...current, builds: [...started.filter(({ id }) => !existing.has(id)).reverse(), ...current.builds] }
+        })
+      } else if (onReload) {
+        const next = await onReload(true)
+        changeDeck({ builds: next.builds, logs: next.logs, now: next.now })
+        builds = next.builds.filter(({ id }) => !previousIds.has(id))
+      }
+      setPage(null)
+      setCursors((all) => ({ ...all, builds: HOME }))
+      goSection("builds")
+      const label = builds.map(({ id, os }) => `#${id} (${os})`).join(", ")
+      const after = choice.after === "submit" ? "Submitting" : choice.after === "install" ? "Installing builds" : ""
+      report("ok", `Started ${label || "build"}${after ? `. ${after} isn't available yet.` : ""}`)
+    } catch (error) {
+      report("err", error instanceof Error ? error.message : "Could not start the build")
+    } finally {
+      startingBuild.current = false
+    }
+  }
+
+  const retryLocalBuild = (build: Build) =>
+    startLocalBuild({ ...initialNewBuild(deck), platform: build.os, profile: build.profile, runner: build.runner })
+
+  const hasRunningBuild = !deck.demo && deck.builds.some(({ state }) => state === "running")
+  useEffect(() => {
+    if (!hasRunningBuild || !onReload) return
+    let stopped = false
+    let cancel = () => {}
+    const poll = async () => {
+      try {
+        const next = await onReload(true)
+        if (stopped) return
+        setConfiguredDeck((previous) => {
+          const current = previous ?? initialDeck
+          const builds = next.builds
+          return {
+            ...current,
+            builds,
+            logs: next.logs,
+            now: next.now,
+            runners: current.runners.map((runner) => ({
+              ...runner,
+              busy: builds.filter((build) => build.runner === runner.id && build.state === "running").length,
+            })),
+          }
+        })
+      } catch {
+        // Keep the last snapshot and retry on the next poll.
+      }
+      if (!stopped) cancel = schedule(() => void poll(), 1_000)
+    }
+    cancel = schedule(() => void poll(), 1_000)
+    return () => {
+      stopped = true
+      cancel()
+    }
+  }, [hasRunningBuild, initialDeck, onReload, schedule])
+
   const openLog = (build: Build) => readBuildLog?.(build.id, true) ?? deck.logs[build.id] ?? []
   const liveBuildId =
     page?.kind === "build" &&
@@ -203,7 +279,7 @@ export function App({
       ? page.id
       : undefined
   useEffect(() => {
-    if (liveBuildId === undefined || !readBuildLog) return
+    if (liveBuildId === undefined || !readBuildLog || onReload) return
     const id = liveBuildId
     let cancel: () => void
     const refresh = () => {
@@ -223,7 +299,7 @@ export function App({
     }
     cancel = schedule(refresh, 1_000)
     return () => cancel()
-  }, [initialDeck, liveBuildId, readBuildLog, schedule])
+  }, [initialDeck, liveBuildId, onReload, readBuildLog, schedule])
   const pending = deck.approvals.filter((approval) => !decisions.has(approval.id))
   const agentId = page?.kind === "agentSession" ? page.agentId : deck.agents[sel]?.id
   const sessionApproval =
@@ -356,7 +432,7 @@ export function App({
       if (page.kind === "newBuild") {
         if (name === "e") return void editConfig()
         if (enter) {
-          if (!deck.demo) return planned("Starting builds")
+          if (!deck.demo) return void startLocalBuild(page.state)
           if (!page.state.profile || !deck.runners.some((runner) => runner.id === page.state.runner && runner.online)) {
             return report("warn", "Choose a profile and an online runner")
           }
@@ -431,6 +507,7 @@ export function App({
           }
           if (name === "d") return planned("Comparing builds")
           if (name === "r") {
+            if (!deck.demo && onStartBuild) return void retryLocalBuild(build)
             const result = sectionAction("builds", "r", deck, deck.builds.indexOf(build), -1)
             if (result?.deck) {
               changeDeck(result.deck)
@@ -447,8 +524,11 @@ export function App({
             return report("info", following ? "Following the log" : "Stopped following")
           }
           if (name === "c") {
-            if (!deck.demo) return planned("Canceling builds")
             if (build.state !== "running") return report("info", "This build is no longer running")
+            if (!deck.demo) {
+              if (!onCancelBuild?.(build.id)) return planned("Canceling builds")
+              return report("ok", `Canceled build #${build.id}`)
+            }
             changeDeck({
               builds: deck.builds.map((entry) =>
                 entry.id === build.id
@@ -586,7 +666,14 @@ export function App({
     if (section === "builds") {
       if (name === "n") return newBuild()
       const build = deck.builds[sel]
-      if (enter && build) return setPage({ kind: "build", id: build.id })
+      if (enter && build) {
+        const log = readBuildLog?.(build.id, false)
+        if (log) changeDeck({ logs: { ...deck.logs, [build.id]: log } })
+        return setPage({ kind: "build", id: build.id })
+      }
+      if (!deck.demo && onStartBuild && name === "r" && (build?.state === "failed" || build?.state === "canceled")) {
+        return void retryLocalBuild(build)
+      }
     }
     if (section === "config") {
       if (name === "e") return void editConfig()

@@ -52,7 +52,8 @@ export const storeLength = (text: string) => [...text].length
 
 export type GitRunner = (args: string[], cwd: string) => Promise<string>
 
-const runGit: GitRunner = async (args, cwd) => {
+/** Run a bounded Git command in the project directory. */
+export const runGit: GitRunner = async (args, cwd) => {
   const child = Bun.spawn(["git", ...args], {
     cwd,
     stdout: "pipe",

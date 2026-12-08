@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Build Expo apps locally from the terminal UI or `shipdeck build` for iOS, Android, or both. Keep per-build artifacts and logs, inspect failures, retry or cancel from the deck, and apply profile build-number bumps to the native build.
+
 - Wire up terminal shortcuts for build triage, release notes, agent permissions, and other deck actions. Show timed footer feedback, keep demo changes in memory, and mask revealed environment values after ten seconds.
 
 - Add Submit and Updates to the terminal UI, including store accounts, rollout progress, and update history.

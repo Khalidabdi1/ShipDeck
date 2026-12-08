@@ -1,0 +1,345 @@
+import { afterEach, beforeEach, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { planBuild } from "../../../src/core/build/plan"
+import { startBuild, startBuildAll } from "../../../src/core/build/run"
+import type { Project, Runner } from "../../../src/core/model"
+import { openStore } from "../../../src/core/store"
+
+let root: string
+let store: ReturnType<typeof openStore>
+const runner: Runner = { id: "local", kind: "local", os: "macos", osVersion: "", cores: 1, online: true, busy: 0 }
+const expo = process.platform === "win32" ? "expo.cmd" : "expo"
+const gradlew = process.platform === "win32" ? "gradlew.bat" : "gradlew"
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "shipdeck-local-build-"))
+  store = openStore(":memory:")
+})
+
+afterEach(() => {
+  store.close()
+  rmSync(root, { recursive: true, force: true })
+})
+
+function file(path: string, text = "") {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, text)
+}
+
+function options() {
+  const project: Project = {
+    name: "Harbor App",
+    root,
+    displayPath: root,
+    bundleId: "app.harbor",
+    sdk: "54",
+    version: "2",
+    buildNumber: 10,
+  }
+  return {
+    root,
+    project,
+    store,
+    runner,
+    by: { kind: "human", name: "you" } as const,
+    profileName: "production",
+    profile: { distribution: "store", runner: "local" } as const,
+    buildId: 7,
+  }
+}
+
+test.each([
+  ["bun.lock", ["bun", "install"]],
+  ["bun.lockb", ["bun", "install"]],
+  ["pnpm-lock.yaml", ["pnpm", "install", "--frozen-lockfile"]],
+  ["yarn.lock", ["yarn", "install", "--frozen-lockfile"]],
+  ["package-lock.json", ["npm", "ci"]],
+])("plans dependency installation from %s before prebuild", (lock, argv) => {
+  file(join(root, lock))
+  const planned = planBuild({ ...options(), os: "android" })
+  expect(planned.map((step) => step.name)).toEqual(["Install dependencies", "Prebuild", "Gradle"])
+  expect(planned[0]).toMatchObject({ argv, timeoutMs: 15 * 60_000, cwd: root })
+  expect(planned[1]).toMatchObject({
+    argv: [join(root, "node_modules", ".bin", expo), "prebuild", "--platform", "android", "--no-install"],
+    timeoutMs: 10 * 60_000,
+  })
+})
+
+test("plans simulator and archive/export commands and checks for Podfile", () => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "ios", "Harbor App.xcworkspace"), { recursive: true })
+  const base = options()
+  const dir = join(root, ".shipdeck", "build", "ios-7")
+  const simulator = planBuild({
+    ...base,
+    os: "ios",
+    profile: {
+      ...base.profile,
+      distribution: "simulator",
+      autoIncrement: true,
+      env: { CI: "0", SHIPDECK_TEST_FLAG: "enabled" },
+    },
+  })
+  expect(simulator).toHaveLength(1)
+  expect(simulator[0]).toMatchObject({
+    name: "Build",
+    env: { CI: "1", SHIPDECK_TEST_FLAG: "enabled" },
+    argv: [
+      "xcodebuild",
+      "-workspace",
+      join(root, "ios", "Harbor App.xcworkspace"),
+      "-scheme",
+      "Harbor App",
+      "-configuration",
+      "Debug",
+      "CURRENT_PROJECT_VERSION=11",
+      "-sdk",
+      "iphonesimulator",
+      "-derivedDataPath",
+      join(dir, "dd"),
+      "build",
+    ],
+    timeoutMs: 90 * 60_000,
+    artifactGlob: join(dir, "dd", "Build", "Products", "Debug-iphonesimulator", "*.app"),
+  })
+  file(join(root, "ios", "Podfile"))
+  const device = planBuild({ ...base, os: "ios", profile: { ...base.profile, ios: { scheme: "HarborRelease" } } })
+  expect(device.map(({ name }) => name)).toEqual(["Pods", "Archive", "Export"])
+  expect(device[0]).toMatchObject({ cwd: join(root, "ios"), argv: ["pod", "install"], timeoutMs: 20 * 60_000 })
+  expect(device[1]?.argv).toEqual([
+    "xcodebuild",
+    "-workspace",
+    join(root, "ios", "Harbor App.xcworkspace"),
+    "-scheme",
+    "HarborRelease",
+    "-configuration",
+    "Release",
+    "-destination",
+    "generic/platform=iOS",
+    "-archivePath",
+    join(dir, "App.xcarchive"),
+    "archive",
+    "-allowProvisioningUpdates",
+  ])
+  expect(device[2]).toMatchObject({
+    argv: [
+      "xcodebuild",
+      "-exportArchive",
+      "-archivePath",
+      join(dir, "App.xcarchive"),
+      "-exportPath",
+      join(dir, "export"),
+      "-exportOptionsPlist",
+      join(dir, "ExportOptions.plist"),
+      "-allowProvisioningUpdates",
+    ],
+    artifactGlob: join(dir, "export", "*.ipa"),
+  })
+})
+
+test.each([
+  ["aab", ":app:bundleRelease", "bundle/release/*.aab", undefined],
+  ["apk", ":app:assembleRelease", "apk/release/*.apk", undefined],
+  ["apk", ":app:assembleCustom", "apk/release/*.apk", ":app:assembleCustom"],
+] as const)("plans Android %s with task %s", (buildType, task, pattern, gradleTask) => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "android"))
+  const base = options()
+  const planned = planBuild({
+    ...base,
+    os: "android",
+    profile: { ...base.profile, android: { buildType, gradleTask } },
+  })
+  expect(planned).toHaveLength(1)
+  expect(planned[0]).toMatchObject({
+    name: "Gradle",
+    cwd: join(root, "android"),
+    argv: [join(root, "android", gradlew), task, "--console=plain"],
+    artifactGlob: join(root, "android", "app", "build", "outputs", pattern),
+    timeoutMs: 90 * 60_000,
+  })
+})
+
+function output(...chunks: string[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+      controller.close()
+    },
+  })
+}
+
+function exited(code = 0, stdout = output(), stderr = output()) {
+  return { stdout, stderr, exited: Promise.resolve(code), kill() {} }
+}
+
+test("builds an Android artifact, streams redacted lines, and restores the native versionCode", async () => {
+  file(join(root, "node_modules", ".bin", expo))
+  const script = join(root, "android", "app", "build.gradle")
+  const config = join(root, "app.json")
+  file(config, '{"expo":{"android":{"versionCode":10}}}')
+  file(script, "defaultConfig {\n    versionCode 10\n}\n")
+  const base = options()
+  const handle = startBuild({
+    ...base,
+    os: "android",
+    profile: { ...base.profile, autoIncrement: true, env: { STAGE: "production" } },
+    secrets: { TEST_SECRET: "test-secret-value" },
+    spawn(argv, opts) {
+      expect(argv).toEqual([join(root, "android", gradlew), ":app:bundleRelease", "--console=plain"])
+      expect(opts).toMatchObject({
+        stdin: "ignore",
+        timeout: 90 * 60_000,
+        env: { CI: "1", STAGE: "production", TEST_SECRET: "test-secret-value" },
+      })
+      expect(readFileSync(script, "utf8")).toContain("versionCode 11")
+      file(join(root, "android", "app", "build", "outputs", "bundle", "release", "harbor.aab"), "bundle")
+      return exited(0, output("line one\r\ntest-secret-", "value\nunfinished"), output("warning\n"))
+    },
+  })
+  expect(handle.build).toMatchObject({
+    state: "running",
+    buildNumber: 11,
+    steps: [{ name: "Gradle", state: "queued" }],
+  })
+  const build = await handle.done
+  expect(build).toMatchObject({
+    state: "ok",
+    progress: 100,
+    finishedAt: expect.any(Number),
+    steps: [{ state: "ok", durationMs: expect.any(Number) }],
+  })
+  expect(readFileSync(build.artifact ?? "", "utf8")).toBe("bundle")
+  expect(build.artifact).toBe(join(root, ".shipdeck", "build", `android-${build.id}`, "harbor.aab"))
+  expect(readFileSync(script, "utf8")).toContain("versionCode 10")
+  expect(readFileSync(config, "utf8")).toBe('{"expo":{"android":{"versionCode":10}}}')
+  const logs = store.readLog(build.id)
+  expect(logs[0]).toMatchObject({
+    stream: "step",
+    text: `${join(root, "android", gradlew)} :app:bundleRelease --console=plain`,
+  })
+  expect(logs.filter(({ stream }) => stream === "out").map(({ text }) => text)).toEqual([
+    "line one",
+    "[redacted]",
+    "unfinished",
+  ])
+  expect(logs.find(({ stream }) => stream === "err")?.text).toBe("warning")
+})
+
+test("starts both platforms, shares the install, and resolves the generated workspace after Pods", async () => {
+  const base = options()
+  const commands: string[] = []
+  const bothNativeStepsStarted = Promise.withResolvers<number>()
+  let started = 0
+  const handles = startBuildAll({
+    ...base,
+    profile: { ...base.profile, autoIncrement: true },
+    spawn(argv, opts) {
+      commands.push(argv.join(" "))
+      if (argv[0] === "npm") file(join(root, "node_modules", ".bin", expo))
+      if (argv[1] === "prebuild") {
+        if (argv[3] === "ios") file(join(root, "ios", "Podfile"))
+        else file(join(root, "android", "gradlew"))
+      }
+      if (argv[0] === "pod") mkdirSync(join(opts.cwd, "Generated.xcworkspace"))
+      if (argv.includes("archive")) {
+        expect(argv).toContain(join(root, "ios", "Generated.xcworkspace"))
+        expect(argv).toContain("Generated")
+        expect(argv).toContain("CURRENT_PROJECT_VERSION=11")
+      }
+      if (argv.includes("-exportArchive")) {
+        const plist = argv[argv.indexOf("-exportOptionsPlist") + 1] ?? ""
+        const exportDir = argv[argv.indexOf("-exportPath") + 1] ?? ""
+        expect(readFileSync(plist, "utf8")).toContain("<string>app-store-connect</string>")
+        expect(readFileSync(plist, "utf8")).toContain("<string>automatic</string>")
+        file(join(exportDir, "Harbor.ipa"), "ipa")
+      }
+      if (argv[1] === ":app:bundleRelease")
+        file(join(opts.cwd, "app", "build", "outputs", "bundle", "release", "harbor.aab"), "aab")
+      if (argv.includes("archive") || argv[1] === ":app:bundleRelease") {
+        if (++started === 2) bothNativeStepsStarted.resolve(0)
+        return { ...exited(), exited: bothNativeStepsStarted.promise }
+      }
+      return exited()
+    },
+  })
+  const [ios, android] = await Promise.all(handles.map(({ done }) => done))
+  expect(ios).toMatchObject({ state: "ok", os: "ios", artifact: expect.stringContaining("Harbor.ipa") })
+  expect(android).toMatchObject({ state: "ok", os: "android", artifact: expect.stringContaining("harbor.aab") })
+  expect(commands.filter((cmd) => cmd === "npm ci")).toHaveLength(1)
+  expect(store.readLog(android?.id ?? 0).some(({ text }) => text.includes("no numeric versionCode"))).toBe(true)
+})
+
+test("packages a simulator app with ditto", async () => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "ios", "HarborApp.xcworkspace"), { recursive: true })
+  const base = options()
+  const { done } = startBuild({
+    ...base,
+    os: "ios",
+    profile: { ...base.profile, ios: { simulator: true } },
+    spawn(argv) {
+      if (argv[0] === "xcodebuild") {
+        const dd = argv[argv.indexOf("-derivedDataPath") + 1] ?? ""
+        mkdirSync(join(dd, "Build", "Products", "Debug-iphonesimulator", "Harbor.app"), { recursive: true })
+      } else {
+        expect(argv.slice(0, 4)).toEqual(["ditto", "-c", "-k", "--keepParent"])
+        file(argv[5] ?? "", "zip")
+      }
+      return exited()
+    },
+  })
+  expect(await done).toMatchObject({ state: "ok", artifact: expect.stringContaining("Harbor.app.zip") })
+})
+
+test("triages the last 400 lines with the correct full-log line number", async () => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "android"))
+  const { done } = startBuild({
+    ...options(),
+    os: "android",
+    spawn: () => exited(1, output("Building\n".repeat(500)), output("SDK location not found\n")),
+  })
+  const result = await done
+  const log = store.readLog(result.id)
+  expect(result).toMatchObject({
+    state: "failed",
+    steps: [{ name: "Gradle", state: "failed" }],
+    triage: {
+      summary: "Android SDK missing",
+      logLine: log.find(({ text }) => text === "SDK location not found")?.n,
+      logTotal: log.length,
+    },
+  })
+})
+
+test("cancels a running child and persists the canceled step", async () => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "android"))
+  const spawned = Promise.withResolvers<void>()
+  const exit = Promise.withResolvers<number>()
+  const signals: string[] = []
+  const handle = startBuild({
+    ...options(),
+    os: "android",
+    spawn: () => {
+      spawned.resolve()
+      return {
+        stdout: output(),
+        stderr: output(),
+        exited: exit.promise,
+        kill(signal) {
+          signals.push(signal)
+          exit.resolve(143)
+        },
+      }
+    },
+  })
+  await spawned.promise
+  handle.cancel()
+  expect(store.listBuilds()[0]?.state).toBe("canceled")
+  expect(await handle.done).toMatchObject({ state: "canceled", steps: [{ state: "canceled" }] })
+  expect(signals).toEqual(["SIGTERM"])
+})

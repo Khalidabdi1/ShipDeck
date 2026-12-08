@@ -110,7 +110,8 @@ function profileEnv(config: ShipdeckConfig, profiles: string[]): EnvVar[] {
   }))
 }
 
-async function loadConfig(root: string): Promise<{ config: ShipdeckConfig; source: ConfigEntry["source"] }> {
+/** Read project settings, using starter profiles before project setup. */
+export async function loadConfig(root: string): Promise<{ config: ShipdeckConfig; source: ConfigEntry["source"] }> {
   try {
     return { config: await readConfig(root), source: "shipdeck.json" }
   } catch (error) {
