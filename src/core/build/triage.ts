@@ -175,6 +175,24 @@ export const RULES: Rule[] = [
     },
   },
   {
+    // Swift 6 strict-concurrency errors inside a package (seen: Expo SDK 58's expo-modules-jsi with
+    // Xcode 26.0–26.3). The package was written for a newer Swift compiler than this Xcode has.
+    id: "swift-concurrency-dependency",
+    os: "ios",
+    pattern:
+      /node_modules\/((?:@[^/]+\/)?[^/]+)\/.*\.swift:\d+:\d+: error: .*(?:risks causing data races|data race|actor-isolated|Sendable)/,
+    explain(m, ctx) {
+      const pkg = m.groups[0] ?? "a dependency"
+      const xcode = ctx.toolchain?.xcode
+      return {
+        summary: "Newer Xcode needed",
+        title: `Swift compile failed in ${pkg}: it needs a newer Swift compiler`,
+        cause: `${ctx.runner} has Xcode ${xcode ?? "an older version"}, whose Swift compiler rejects ${pkg}'s concurrency code. expo run:ios fails the same way; it isn't your code.`,
+        fix: `Update Xcode on ${ctx.runner} to the latest release, or build on a runner with a newer Xcode.`,
+      }
+    },
+  },
+  {
     id: "node-modules",
     pattern: /Cannot find module '([^']+)'|Unable to resolve module ([^\s]+)/,
     explain(m) {
@@ -196,7 +214,11 @@ const GENERIC_ERROR = /^(?:e: |error: |FAILURE: |\*\* (?:ARCHIVE|BUILD) FAILED \
  * the first line that looks like an error, so the screen always has something to point at.
  * `lines` are the log lines in order; `firstLine` is the number of lines[0] in the full log.
  */
-export function triage(lines: string[], ctx: TriageContext, firstLine = 1): BuildTriage | undefined {
+/**
+ * Only the known rules. Run this over the whole log: xcodebuild and Gradle keep going after the
+ * first real error, so it can sit thousands of lines before the end.
+ */
+export function matchRule(lines: string[], ctx: TriageContext, firstLine = 1): BuildTriage | undefined {
   const logTotal = firstLine + lines.length - 1
   for (const rule of RULES) {
     if (rule.os && rule.os !== ctx.os) continue
@@ -211,6 +233,13 @@ export function triage(lines: string[], ctx: TriageContext, firstLine = 1): Buil
       }
     }
   }
+  return undefined
+}
+
+export function triage(lines: string[], ctx: TriageContext, firstLine = 1): BuildTriage | undefined {
+  const known = matchRule(lines, ctx, firstLine)
+  if (known) return known
+  const logTotal = firstLine + lines.length - 1
   const i = lines.findIndex((l) => GENERIC_ERROR.test(l))
   if (i < 0) return undefined
   const raw = (lines[i] ?? "").trim()

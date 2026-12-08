@@ -9,6 +9,21 @@ const frame12 = [
 ]
 
 describe("triage", () => {
+  test("explains a Swift concurrency error inside a package (Expo SDK 58 with Xcode 26.2)", () => {
+    const t = triage(
+      [
+        "CompileSwift normal arm64",
+        "/tmp/app/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift:946:36: error: sending 'slot' risks causing data races",
+        "** BUILD FAILED **",
+      ],
+      { os: "ios", runner: "local", toolchain: { xcode: "26.2" } },
+    )
+    expect(t?.summary).toBe("Newer Xcode needed")
+    expect(t?.title).toBe("Swift compile failed in expo-modules-jsi: it needs a newer Swift compiler")
+    expect(t?.cause).toContain("local has Xcode 26.2")
+    expect(t?.logLine).toBe(2)
+  })
+
   test("explains the JDK mismatch from Doop frame 12", () => {
     const t = triage(
       frame12,

@@ -4,7 +4,7 @@ import type { Actor, Build, BuildStep, LogLine, Runner } from "../model"
 import { runGit } from "../releasenotes"
 import type { Store } from "../store"
 import { type BuildPlanOptions, buildDirectory, type PlannedStep, planBuild } from "./plan"
-import { triage } from "./triage"
+import { matchRule, type TriageContext, triage } from "./triage"
 
 interface BuildSubprocess {
   stdout: ReadableStream<Uint8Array>
@@ -356,18 +356,20 @@ export function startBuild({
         state: "failed",
         finishedAt: now(),
         progress: Math.round((completed / steps.length) * 100),
-        triage: triage(
-          recent.map((entry) => entry.text),
-          { os, runner: runner.id, toolchain: runner },
-          recent[0]?.n,
-        ) ?? {
-          summary: "build failed",
-          title: `${name} failed`,
-          cause: line.text,
-          fix: "Review the build log and retry.",
-          logLine: line.n,
-          logTotal: line.n,
-        },
+        // Known rules over the whole log, then the generic fallback over its tail.
+        triage: knownCause(store.readLog(initial.id), { os, runner: runner.id, toolchain: runner }) ??
+          triage(
+            recent.map((entry) => entry.text),
+            { os, runner: runner.id, toolchain: runner },
+            recent[0]?.n,
+          ) ?? {
+            summary: "build failed",
+            title: `${name} failed`,
+            cause: line.text,
+            fix: "Review the build log and retry.",
+            logLine: line.n,
+            logTotal: line.n,
+          },
       })
     } finally {
       clearTimeout(progressTimer)
@@ -399,4 +401,14 @@ export function startBuild({
 /** Start both platforms with independent build records, logs and cancellation. */
 export function startBuildAll(options: Omit<StartBuildOptions, "os">): [RunningBuild, RunningBuild] {
   return [startBuild({ ...options, os: "ios" }), startBuild({ ...options, os: "android" })]
+}
+
+/** A known rule anywhere in the log, with line numbers that match the stored log. */
+function knownCause(log: LogLine[], ctx: TriageContext) {
+  const t = matchRule(
+    log.map((entry) => entry.text),
+    ctx,
+    log[0]?.n ?? 1,
+  )
+  return t && { ...t, logTotal: log.at(-1)?.n ?? t.logTotal }
 }
