@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import { generateKeyPairSync } from "node:crypto"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { generateX25519Identity } from "age-encryption"
 import { run, VERSION } from "../src/cli/run"
+import { storeCommand } from "../src/cli/storeCommands"
+import type { StoreFetch } from "../src/core/credentials/asc"
 import { openStore } from "../src/core/store"
 import { readBaseline } from "../src/core/updates/fingerprint"
 import { openUpdateStore } from "../src/core/updates/workflow"
@@ -60,15 +63,24 @@ for (const args of [
   ["ci", "init", "--platforms", "ios,web"],
   ["ci", "init", "--profile", "un valid"],
   ["status", "unexpected"],
+  ["credentials", "android", "import", "--keystore", "upload.jks", "--alias", "upload", "--password", "secret"],
+  ["credentials", "asc-key", "--key-id", "KEY", "--issuer-id", "issuer"],
+  ["credentials", "ios", "generate", "--bundle-id", "com.example", "--distribution", "simulator"],
+  ["devices", "add", "--name", "Phone"],
+  ["submit", "--build", "latest", "--to", "play", "--rollout", "0"],
+  ["submit", "--build", "latest", "--to", "app-store", "--track", "production"],
 ]) {
   test(`project commands return 2 for invalid arguments ${args.join(" ")}`, async () => {
     expect(await run(args)).toBe(2)
   })
 }
 
-test.each(["update", "serve", "env", "ci", "status"])("%s has help outside a project", async (command) => {
-  expect(await run([command, "--help"])).toBe(0)
-})
+test.each(["update", "serve", "env", "ci", "status", "credentials", "devices", "submit"])(
+  "%s has help outside a project",
+  async (command) => {
+    expect(await run([command, "--help"])).toBe(0)
+  },
+)
 
 test("CLI Env, Status and CI use project config without exposing vault secrets", async () => {
   const root = await mkdtemp(join(tmpdir(), "shipdeck-cli-"))
@@ -140,7 +152,12 @@ test.skipIf(process.platform === "win32")(
   "CLI build saves a baseline and update publishes, rolls out, rolls back and blocks",
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "shipdeck-cli-update-")))
-    const settings = { ...process.env, SHIPDECK_HOME: join(root, "home"), SHIPDECK_TEST_HASH: "original" }
+    const settings = {
+      ...process.env,
+      SHIPDECK_HOME: join(root, "home"),
+      SHIPDECK_TEST_HASH: "original",
+      SHIPDECK_VAULT_KEY: await generateX25519Identity(),
+    }
     const call = (...args: string[]) => command(root, settings, ...args)
     try {
       const bin = join(root, "node_modules", ".bin")
@@ -187,8 +204,26 @@ printf '{"fileMetadata":{"android":{"bundle":"android.hbc","assets":[]}}}' > "$5
 `,
         { mode: 0o700 },
       )
+      const dir = join(settings.SHIPDECK_HOME, "vault")
+      const { openVault } = await import("../src/core/vault")
+      const vault = await openVault(dir, {
+        kind: "env",
+        get: async () => settings.SHIPDECK_VAULT_KEY,
+        set: async () => {},
+      })
+      await vault.put(
+        "android-signing",
+        "keystore",
+        JSON.stringify({
+          bytes: Buffer.from("fixture keystore").toString("base64"),
+          alias: "fixture",
+          storePassword: "fixture-store-password",
+          keyPassword: "fixture-key-password",
+        }),
+        { kind: "keystore" },
+      )
       const result = await call("build", "-p", "android", "--profile", "preview", "--json")
-      expect(result.code).toBe(0)
+      expect(result).toMatchObject({ code: 0 })
       const buildId = JSON.parse(result.stdout).id
       expect(await readBaseline(root, buildId)).toEqual({
         buildNumber: 1,
@@ -249,3 +284,216 @@ printf '{"fileMetadata":{"android":{"bundle":"android.hbc","assets":[]}}}' > "$5
   },
   30_000,
 )
+
+test("store commands verify credentials, register a device, and record approved store uploads", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "shipdeck-cli-store-")))
+  const home = join(root, "home")
+  const previous = { ...process.env }
+  const set = {
+    SHIPDECK_HOME: home,
+    SHIPDECK_VAULT_KEY: await generateX25519Identity(),
+    SHIPDECK_KEYSTORE_PASSWORD: "fixture-store-password",
+    SHIPDECK_KEY_PASSWORD: "fixture-key-password",
+  }
+  Object.assign(process.env, set)
+  const output = spyOn(console, "log").mockImplementation(() => {})
+  try {
+    await writeFile(join(root, "package.json"), "{}")
+    await writeFile(
+      join(root, "app.json"),
+      JSON.stringify({
+        expo: { ios: { bundleIdentifier: "com.example.ios" }, android: { package: "com.example.android" } },
+      }),
+    )
+    const p8 = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "pem", type: "pkcs8" })
+    const play = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" })
+    await writeFile(join(root, "AuthKey.p8"), p8)
+    await writeFile(
+      join(root, "play.json"),
+      JSON.stringify({ client_email: "uploader@example.test", private_key: play }),
+    )
+    await writeFile(join(root, "upload.jks"), "fixture keystore")
+    const device = {
+      id: "device",
+      type: "devices",
+      attributes: { name: "Test phone", udid: "12345", platform: "IOS", status: "ENABLED" },
+    }
+    let registered = false
+    let release: unknown
+    let appleNotes: unknown
+    let verified = false
+    const request: StoreFetch = async (url, init) => {
+      const address = new URL(url)
+      if (address.hostname === "api.appstoreconnect.apple.com") {
+        expect(String(new Headers(init?.headers).get("Authorization")).startsWith("Bearer ey")).toBe(true)
+        if (address.pathname === "/v1/apps") {
+          if (address.searchParams.get("filter[bundleId]") === "com.example.ios") {
+            return Response.json({ data: [{ id: "apple-app", attributes: { bundleId: "com.example.ios" } }] })
+          }
+          expect(address.searchParams.get("limit")).toBe("1")
+          verified = true
+          return Response.json({ data: [] })
+        }
+        if (address.pathname === "/v1/builds") {
+          expect(address.searchParams.get("filter[app]")).toBe("apple-app")
+          expect(address.searchParams.get("filter[version]")).toBe("9")
+          return Response.json({
+            data: [
+              {
+                id: "apple-build",
+                attributes: { uploadedDate: new Date().toISOString() },
+                relationships: { preReleaseVersion: { data: { id: "apple-version" } } },
+              },
+            ],
+            included: [{ id: "apple-version", attributes: { version: "1.0", platform: "IOS" } }],
+          })
+        }
+        if (address.pathname === "/v1/builds/apple-build/betaBuildLocalizations") {
+          return Response.json({ data: [] })
+        }
+        if (address.pathname === "/v1/betaBuildLocalizations") {
+          expect(init?.method).toBe("POST")
+          appleNotes = JSON.parse(String(init?.body))
+          return Response.json({ data: { id: "notes" } })
+        }
+        expect(address.pathname).toBe("/v1/devices")
+        if (init?.method === "POST") {
+          expect(JSON.parse(String(init.body)).data.attributes.udid).toBe(device.attributes.udid)
+          registered = true
+          return Response.json({ data: device })
+        }
+        return Response.json({ data: registered ? [device] : [] })
+      }
+      if (address.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "fixture-access-token" })
+      expect(address.pathname).toContain("/applications/com.example.android/")
+      if (address.pathname.endsWith("/edits")) return Response.json({ id: "edit" })
+      if (address.pathname.endsWith("/bundles")) return Response.json({ versionCode: 42 })
+      if (address.pathname.endsWith("/tracks/production")) release = JSON.parse(String(init?.body))
+      return Response.json({})
+    }
+    const call = async (name: Parameters<typeof storeCommand>[0], ...args: string[]) => {
+      output.mockClear()
+      const code = await storeCommand(name, [...args, "--json"], root, {
+        fetch: request,
+        spawn(argv, options) {
+          if (argv[0] === "xcrun") {
+            expect(argv.slice(1, 3)).toEqual(["altool", "--upload-app"])
+            return {
+              exited: Promise.resolve(0),
+              stdout: new Blob(['{"delivery-uuid":"upload"}']).stream(),
+              stderr: new Blob().stream(),
+            }
+          }
+          expect(argv[0]).toBe("keytool")
+          expect(argv).not.toContain(set.SHIPDECK_KEYSTORE_PASSWORD)
+          expect(options.env?.SHIPDECK_KEYTOOL_PASSWORD === set.SHIPDECK_KEYSTORE_PASSWORD).toBe(true)
+          return { exited: Promise.resolve(0), stdout: new Blob().stream(), stderr: new Blob().stream() }
+        },
+      })
+      const raw = output.mock.calls[0]?.[0]
+      if (typeof raw !== "string") throw new Error("Expected JSON output")
+      expect(raw).not.toContain("PRIVATE KEY")
+      expect(raw).not.toContain(set.SHIPDECK_KEYSTORE_PASSWORD)
+      return { code, body: JSON.parse(raw) }
+    }
+    expect(
+      await call("credentials", "asc-key", "--key-id", "KEY", "--issuer-id", "issuer", "--p8", "AuthKey.p8"),
+    ).toMatchObject({ code: 0, body: { keyId: "KEY" } })
+    expect(verified).toBe(true)
+    expect((await call("credentials", "play-key", "--json-key", "play.json")).code).toBe(0)
+    expect((await call("credentials", "android", "import", "--keystore", "upload.jks", "--alias", "upload")).code).toBe(
+      0,
+    )
+    expect((await call("credentials", "list")).body).toContainEqual(
+      expect.objectContaining({ id: "android:keystore", state: "ok" }),
+    )
+    expect(await call("devices", "add", "--name", "Test phone", "--udid", "12345")).toEqual({ code: 0, body: [device] })
+    expect(await call("devices")).toEqual({ code: 0, body: [device] })
+
+    const artifact = join(root, "app.aab")
+    await writeFile(artifact, "bundle")
+    const store = openStore(join(home, "shipdeck.db"))
+    try {
+      const buildRecord = {
+        projectRoot: root,
+        artifact,
+        os: "android",
+        profile: "production",
+        runner: "local",
+        state: "ok",
+        version: "1.0",
+        buildNumber: 42,
+        commit: "",
+        branch: "",
+        steps: [],
+        createdAt: Date.now(),
+        by: { kind: "ci", name: "build job" },
+      } as const
+      const build = store.insertBuild({ ...buildRecord, steps: [] })
+      const denied = await command(
+        root,
+        { ...process.env, ...set },
+        "submit",
+        "--build",
+        "latest",
+        "--to",
+        "play",
+        "--json",
+      )
+      expect(denied.code).toBe(1)
+      expect(denied.stdout).toContain("--yes")
+      expect(store.listSubmissions()).toEqual([])
+      await writeFile(join(root, "notes.txt"), "New features")
+      expect(
+        await call(
+          "submit",
+          "--build",
+          "latest",
+          "--to",
+          "play",
+          "--yes",
+          "--track",
+          "production",
+          "--rollout",
+          "10",
+          "--notes",
+          "notes.txt",
+        ),
+      ).toMatchObject({ code: 0, body: { buildId: build.id } })
+      expect(release).toMatchObject({
+        track: "production",
+        releases: [{ userFraction: 0.1, releaseNotes: [{ language: "en-US", text: "New features" }] }],
+      })
+      expect(store.listSubmissions()).toMatchObject([
+        { state: "ok", track: "production", by: { kind: "human", name: "you" } },
+      ])
+      const ipa = join(root, "app.ipa")
+      await writeFile(ipa, "fake ipa")
+      const appleBuild = store.insertBuild({
+        ...buildRecord,
+        steps: [],
+        artifact: ipa,
+        os: "ios",
+        buildNumber: 9,
+      })
+      expect(
+        await call("submit", "--build", "latest", "--to", "app-store", "--yes", "--notes", "notes.txt"),
+      ).toMatchObject({ code: 0, body: { buildId: appleBuild.id, track: "testflight" } })
+      expect(appleNotes).toMatchObject({
+        data: {
+          attributes: { whatsNew: "New features", locale: "en-US" },
+          relationships: { build: { data: { id: "apple-build" } } },
+        },
+      })
+    } finally {
+      store.close()
+    }
+  } finally {
+    output.mockRestore()
+    for (const key of Object.keys(set)) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+    await rm(root, { recursive: true, force: true })
+  }
+})

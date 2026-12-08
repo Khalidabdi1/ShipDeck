@@ -1,9 +1,30 @@
-import { join } from "node:path"
+import { realpathSync } from "node:fs"
+import { userInfo } from "node:os"
+import { join, resolve } from "node:path"
 import pkg from "../../package.json" with { type: "json" }
 import type { RunningBuild } from "../core/build/run"
+import { signingMetadata, storedAscKey } from "../core/credentials/accounts"
+import type { AscDevice } from "../core/credentials/asc"
+import { registerDevices } from "../core/devices"
+import type { Device } from "../core/model"
+import { vaultDir } from "../core/paths"
+import { openVault } from "../core/vault"
 import type { AppProps } from "../tui/app/App"
 import { BUILD_USAGE, buildCommand } from "./build"
+import { AGENTS_USAGE, agentsCommand, MCP_USAGE, mcpCommand } from "./mcp"
 import { PROJECT_USAGE, projectCommand } from "./projectCommands"
+import { readyRunner } from "./readyRunner"
+import { RUNNERS_USAGE, runnersCommand } from "./runners"
+import {
+  buildBelongsToProject,
+  changeIosSigning,
+  exportSigning,
+  importAndroidSigning,
+  projectAsc,
+  STORE_USAGE,
+  storeCommand,
+  submitProjectBuild,
+} from "./storeCommands"
 
 export const VERSION: string = pkg.version
 
@@ -16,11 +37,22 @@ export async function run(argv: string[]): Promise<number> {
   if (cmd === "--help" || cmd === "-h" || cmd === "help") {
     console.log("shipdeck: self-hosted EAS for Expo. Run `shipdeck` in an Expo project to open the deck.")
     console.log(
-      [BUILD_USAGE, ...Object.values(PROJECT_USAGE).flat(), "shipdeck --demo", "shipdeck --version"].join("\n"),
+      [
+        BUILD_USAGE,
+        ...Object.values(PROJECT_USAGE).flat(),
+        ...Object.values(STORE_USAGE).flat(),
+        ...[MCP_USAGE, AGENTS_USAGE, RUNNERS_USAGE].flat(),
+        "shipdeck --demo",
+        "shipdeck --version",
+      ].join("\n"),
     )
     return 0
   }
+  if (cmd === "credentials" || cmd === "devices" || cmd === "submit") return storeCommand(cmd, argv.slice(1))
   if (cmd === "build") return buildCommand(argv.slice(1))
+  if (cmd === "mcp") return mcpCommand(argv.slice(1))
+  if (cmd === "agents") return agentsCommand(argv.slice(1))
+  if (cmd === "runners") return runnersCommand(argv.slice(1))
   if (cmd === "update" || cmd === "env" || cmd === "ci" || cmd === "serve" || cmd === "status")
     return projectCommand(cmd, argv.slice(1))
   if (cmd === "--demo") {
@@ -68,9 +100,38 @@ async function openProject(cwd: string): Promise<number> {
       return {
         ...snapshot,
         builds,
+        submissions: store.listSubmissions(),
         logs: Object.fromEntries(builds.map(({ id }) => [id, store.tailLog(id, 400)])),
         now: Date.now(),
       }
+    }
+    const canonicalRoot = realpathSync(root)
+    const localVault = () => openVault(vaultDir())
+    const deviceRow = ({ id, attributes }: AscDevice): Device => ({
+      id,
+      name: attributes.name,
+      udid: attributes.udid,
+      os: "ios",
+      model: "",
+      owner: "",
+      registered: attributes.status !== "DISABLED",
+      inProfile: false,
+      inProfileKnown: false,
+    })
+    let deviceCache: { expires: number; devices: Promise<Device[]> } | undefined
+    const onLoadDevices = () => {
+      if (!deviceCache || Date.now() >= deviceCache.expires) {
+        const devices = (async () => {
+          const { config } = await loadConfig(root)
+          if (!storedAscKey(signingMetadata(), config.submit)) return []
+          return (await (await projectAsc(await localVault(), root)).listDevices()).map(deviceRow)
+        })()
+        deviceCache = { expires: Date.now() + 60_000, devices }
+        void devices.catch(() => {
+          if (deviceCache?.devices === devices) deviceCache = undefined
+        })
+      }
+      return deviceCache.devices
     }
     const onStartBuild: NonNullable<AppProps["onStartBuild"]> = async (choice) => {
       const os = choice.platform
@@ -78,8 +139,9 @@ async function openProject(cwd: string): Promise<number> {
       const [project, { config }] = await Promise.all([readProject(root), loadConfig(root)])
       if (closing) return
       const profile = resolveProfile(config, choice.profile)
-      const runner = snapshot.runners.find((runner) => runner.id === choice.runner && runner.kind === "local")
-      if (!runner) throw new Error("Starting builds on SSH runners isn't available yet")
+      const listed = snapshot.runners.find((runner) => runner.id === choice.runner)
+      if (!listed) throw new Error(`Unknown runner ${choice.runner}`)
+      const runner = await readyRunner(listed)
       const options: Parameters<typeof startBuildAll>[0] = {
         store,
         root,
@@ -106,10 +168,33 @@ async function openProject(cwd: string): Promise<number> {
     }
     const readBuildLog = (id: number, full: boolean) => (full ? store.readLog(id) : store.tailLog(id, 400))
     const onPauseAgent = (id: string, paused: boolean) => store.updateAgent(id, { paused })
+    // The person at this terminal is the approver the MCP server waits for.
+    const onResolveApproval = (id: string, decision: "approved" | "denied") =>
+      store.resolveApproval(id, decision, { kind: "human", name: userInfo().username })
+    const onLoadApprovals = () => store.listApprovals()
     // openDeck forwards its options to App.
     const actions: Omit<AppProps, "deck"> = {
       onReload,
+      onLoadDevices,
+      onAddDevice: async (name, udid) => {
+        const asc = await projectAsc(await localVault(), root)
+        await registerDevices({ asc, devices: [{ name, udid }] })
+        deviceCache = undefined
+        return onLoadDevices()
+      },
+      onIosSigning: async (action, bundleId, internal) => {
+        await changeIosSigning({ action, bundleId, internal, root, vault: await localVault() })
+      },
+      onImportKeystore: async (path, alias) => importAndroidSigning(await localVault(), resolve(root, path), alias),
+      onExportCredential: async (row, directory) => exportSigning(await localVault(), row, resolve(root, directory)),
+      submissionBuilds: () => store.listBuilds(-1).filter((build) => buildBelongsToProject(build, canonicalRoot)),
+      onSubmitBuild: async (build, target, track, rollout, approvedBy) => {
+        if (!buildBelongsToProject(build, canonicalRoot)) throw new Error("Select a build from this project.")
+        return submitProjectBuild({ root, vault: await localVault(), store, build, target, track, rollout, approvedBy })
+      },
       onPauseAgent,
+      onResolveApproval,
+      onLoadApprovals,
       readBuildLog,
       onStartBuild,
       onCancelBuild,

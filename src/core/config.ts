@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { sshRunnerSchema } from "./runners/ssh"
 
 const profileSchema = z.object({
   extends: z.string().optional(),
@@ -34,14 +35,7 @@ const profileSchema = z.object({
 export const ShipdeckConfigSchema = z.object({
   $schema: z.string().optional(),
   profiles: z.record(z.string(), profileSchema),
-  runners: z.array(
-    z.object({
-      id: z.string(),
-      host: z.string(),
-      os: z.enum(["macos", "linux"]),
-      workdir: z.string().optional(),
-    }),
-  ),
+  runners: z.array(sshRunnerSchema),
   updates: z
     .object({
       storage: z.union([

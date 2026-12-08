@@ -21,6 +21,8 @@ export interface Project {
   /** Display path, e.g. ~/code/harbor-app */
   displayPath: string
   bundleId: string
+  iosBundleId?: string
+  androidPackage?: string
   sdk: string
   version: string
   buildNumber: number
@@ -57,6 +59,8 @@ export interface Runner {
   cocoapods?: string
   disk?: { usedBytes: number; totalBytes: number }
   lastBuildAt?: number
+  /** Connection settings used by the build executor for a configured SSH runner. */
+  ssh?: { host: string; user?: string; port?: number; path?: string; workdir?: string }
 }
 
 export interface BuildStep {
@@ -194,6 +198,8 @@ export interface Device {
   owner: string
   registered: boolean
   inProfile: boolean
+  /** ASC registration alone does not identify the profiles containing a device. */
+  inProfileKnown?: boolean
   connection?: "usb" | "adb wi-fi" | "booted"
   osVersion?: string
   installedBuild?: string
@@ -223,6 +229,9 @@ export interface Approval {
   reason: string
   createdAt: number
   sessionId?: string
+  expiresAt?: number
+  status?: "approved" | "denied" | "expired"
+  approvedBy?: string
 }
 
 export interface SessionEvent {

@@ -53,6 +53,15 @@ const migrations = [
   );
   `,
   "ALTER TABLE builds ADD COLUMN projectRoot TEXT",
+  `
+  CREATE TABLE agent_tokens (
+    agentId TEXT PRIMARY KEY NOT NULL REFERENCES agents(id),
+    hash TEXT NOT NULL UNIQUE
+  );
+  ALTER TABLE approvals ADD COLUMN expiresAt INTEGER;
+  ALTER TABLE approvals ADD COLUMN status TEXT CHECK (status IN ('approved', 'denied', 'expired'));
+  ALTER TABLE approvals ADD COLUMN approvedBy TEXT;
+  `,
 ]
 
 function migrate(db: Database): void {
@@ -206,7 +215,18 @@ export interface Store {
   appendSessionEvent(sessionId: string, event: SessionEvent): void
   /** Release the database and its prepared statements. */
   close(): void
+  getBuild(id: number): Build | undefined
+  getAgent(id: string): Agent | undefined
+  putAgentToken(agentId: string, hash: string): void
+  listAgentTokens(): { agentId: string; hash: string }[]
+  removeAgentToken(agentId: string): boolean
+  getApproval(id: string): Approval | undefined
+  /** Decide once, before the request expires. Only the operator-facing UI should supply an actor. */
+  resolveApproval(id: string, decision: "approved" | "denied", by: ApprovalActor): boolean
+  expireApproval(id: string): void
 }
+
+type ApprovalActor = { kind: "human"; name: string }
 
 /** Open a ShipDeck SQLite database and apply pending migrations. */
 export function openStore(path = dbPath()): Store {
@@ -296,7 +316,7 @@ function prepareStore(db: Database): Store {
     db,
     "approvals",
     "id",
-    ["agentId", "action", "summary", "reason", "createdAt", "sessionId"],
+    ["agentId", "action", "summary", "reason", "createdAt", "sessionId", "expiresAt"],
     "createdAt DESC, id",
   )
   const sessions = prepareTable<Session, "id">(
@@ -399,5 +419,37 @@ function prepareStore(db: Database): Store {
     listSessions: db.transaction((limit?: number) => sessions.list(limit).map(withEvents)),
     appendSessionEvent,
     close: () => db.close(),
+    getBuild(id) {
+      const row = db.query<Record<string, StoredValue>, [number]>("SELECT * FROM builds WHERE id = ?").get(id)
+      return row ? decode<Build>(row, ["by", "steps", "cache", "triage"]) : undefined
+    },
+    getAgent(id) {
+      const row = db.query<Record<string, StoredValue>, [string]>("SELECT * FROM agents WHERE id = ?").get(id)
+      return row ? decode<Agent>(row, ["permissions"], ["working", "paused"]) : undefined
+    },
+    putAgentToken: (agentId, hash) => {
+      db.query("INSERT INTO agent_tokens (agentId, hash) VALUES (?, ?)").run(agentId, hash)
+    },
+    listAgentTokens: () =>
+      db.query<{ agentId: string; hash: string }, []>("SELECT agentId, hash FROM agent_tokens").all(),
+    removeAgentToken: (id) => db.query("DELETE FROM agent_tokens WHERE agentId = ?").run(id).changes === 1,
+    getApproval(id) {
+      const row = db.query<Record<string, StoredValue>, [string]>("SELECT * FROM approvals WHERE id = ?").get(id)
+      return row ? decode<Approval>(row, []) : undefined
+    },
+    resolveApproval(id, decision, by) {
+      if (by.kind !== "human" || !by.name.trim()) return false
+      return (
+        db
+          .query(`
+        UPDATE approvals SET status = ?, approvedBy = ?
+        WHERE id = ? AND status IS NULL AND expiresAt > ?
+      `)
+          .run(decision, by.name, id, Date.now()).changes === 1
+      )
+    },
+    expireApproval(id) {
+      db.query("UPDATE approvals SET status = 'expired' WHERE id = ? AND status IS NULL").run(id)
+    },
   }
 }

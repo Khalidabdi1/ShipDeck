@@ -10,11 +10,18 @@ import {
 } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import type { ShipdeckConfig } from "../config"
+import { signingMetadata } from "../credentials/accounts"
+import { androidKeystoreName, androidSigningScope, gradleSigningArgs } from "../credentials/android"
+import type { SigningSpawn } from "../credentials/command"
+import { hasIosSigning, installSigning } from "../credentials/ios"
 import type { Actor, Build, BuildStep, LogLine, Runner } from "../model"
 import { notify, notifyTargets } from "../notify"
+import { vaultDir } from "../paths"
 import { runGit } from "../releasenotes"
+import { createSshBuildSpawn, planSshBuild } from "../runners/ssh"
 import type { Store } from "../store"
 import { hasFingerprintTool, projectFingerprint, saveBaseline } from "../updates/fingerprint"
+import { openVault, type Vault } from "../vault"
 import { type BuildPlanOptions, buildDirectory, type PlannedStep, planBuild } from "./plan"
 import { matchRule, type TriageContext, triage } from "./triage"
 
@@ -48,6 +55,9 @@ interface StartBuildOptions extends Omit<BuildPlanOptions, "buildId"> {
   /** Vault secrets for this profile (see buildSecrets): added to the build's env, scrubbed from its log. */
   secrets?: Record<string, string>
   notify?: ShipdeckConfig["notify"]
+  vault?: Vault
+  signingSpawn?: SigningSpawn
+  signingHome?: string
 }
 
 export interface RunningBuild {
@@ -150,14 +160,23 @@ function patchVersionCode(root: string, number: number, skip: (line: string) => 
   }
 }
 
-function exportOptions(method: string): string {
+type IosSigning = Awaited<ReturnType<typeof installSigning>>
+
+function exportOptions(method: string, bundleId: string, signing: IosSigning): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>method</key><string>${Bun.escapeHTML(method)}</string>
-  <key>signingStyle</key><string>automatic</string>
+  <key>signingStyle</key><string>manual</string>
+  <key>teamID</key><string>${Bun.escapeHTML(signing.teamId)}</string>
+  <key>signingCertificate</key><string>${Bun.escapeHTML(signing.codeSignIdentity)}</string>
+  <key>provisioningProfiles</key><dict>
+    <key>${Bun.escapeHTML(bundleId)}</key><string>${Bun.escapeHTML(signing.profileUuid)}</string>
+  </dict>
 </dict></plist>
 `
 }
+
+class SigningMissing extends Error {}
 
 /** Start a local build and return its handle before spawning the native tools. */
 export function startBuild({
@@ -169,12 +188,27 @@ export function startBuild({
   onLog,
   secrets = {},
   notify: notifications,
+  vault,
+  signingSpawn,
+  signingHome,
   ...options
 }: StartBuildOptions): RunningBuild {
-  if (runner.kind !== "local") throw new Error("Starting builds on SSH runners isn't available yet")
+  const ssh = runner.kind === "ssh" ? runner.ssh : undefined
+  if (runner.kind === "ssh" && !ssh) throw new Error(`Runner ${runner.id} has no SSH settings in shipdeck.json`)
+  // Vault secrets never leave this machine; an SSH runner keeps its own env and signing setup.
+  if (ssh && Object.keys(secrets).length) throw new Error("Configure this profile's secrets on the SSH runner itself")
   const { project, profile, profileName, os } = options
   const root = resolve(options.root)
-  const queued = planBuild({ root, project, profile, profileName, os })
+  const bundleId = project.iosBundleId ?? (project.androidPackage ? "" : project.bundleId)
+  const exportMethod = profile.ios?.exportMethod ?? (profile.distribution === "store" ? "app-store" : "ad-hoc")
+  const requiresIosSigning = os === "ios" && !profile.ios?.simulator && profile.distribution !== "simulator"
+  const requiresAndroidSigning = os === "android" && profile.distribution !== "simulator"
+  const iosKind = exportMethod === "development" ? "development" : exportMethod === "ad-hoc" ? "internal" : "store"
+  const signingFix =
+    os === "ios"
+      ? `shipdeck credentials ios generate --bundle-id ${bundleId || "<bundle-id>"}${iosKind === "internal" ? " --distribution internal" : ""}`
+      : "shipdeck credentials android import --keystore <path> --alias <alias>"
+  const queued = (ssh ? planSshBuild : planBuild)({ root, project, profile, profileName, os })
   const initial = store.insertBuild({
     os,
     profile: profileName,
@@ -191,6 +225,9 @@ export function startBuild({
     steps: queued.map(({ name }) => ({ name, state: "queued" })),
   })
   const dir = buildDirectory(root, os, initial.id)
+  const remote = ssh
+    ? createSshBuildSpawn(root, { ...ssh, id: runner.id, os: runner.os }, { artifactDir: dir, env: profile.env })
+    : undefined
   const templateDir = buildDirectory(root, os, "{id}")
   const steps = queued.map((step) => ({
     ...step,
@@ -241,15 +278,23 @@ export function startBuild({
   async function command(step: PlannedStep, argv = step.argv): Promise<void> {
     log("step", argv.join(" "))
     if (build.state !== "running") return
-    const running = spawn(argv, {
-      cwd: step.cwd,
-      env: step.env,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: step.timeoutMs,
-      killSignal: "SIGKILL",
-    })
+    const running = remote
+      ? remote.spawnStep(
+          { ...step, argv },
+          {
+            exportMethod,
+            androidVersionCode: step.name === "Gradle" && profile.autoIncrement ? initial.buildNumber : undefined,
+          },
+        )
+      : spawn(argv, {
+          cwd: step.cwd,
+          env: step.env,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: step.timeoutMs,
+          killSignal: "SIGKILL",
+        })
     child = running
     const stdout = running.stdout.getReader()
     const stderr = running.stderr.getReader()
@@ -276,7 +321,15 @@ export function startBuild({
   }
 
   let artifact: string | undefined
+  let iosSigning: IosSigning | undefined
+  let androidSigning: Awaited<ReturnType<typeof gradleSigningArgs>> | undefined
   async function runStep(step: PlannedStep): Promise<string | undefined> {
+    if (remote) {
+      await command(step)
+      const glob = remote.artifactGlob(step)
+      if (glob && build.state === "running") artifact = findArtifact(glob, false)
+      return
+    }
     const skip = (reason: string) => {
       log("out", reason)
       return reason
@@ -291,21 +344,66 @@ export function startBuild({
       case "Pods":
         if (!existsSync(join(step.cwd, "Podfile"))) return skip("No Podfile found")
         break
-      case "Export":
-        writeFileSync(
-          join(dir, "ExportOptions.plist"),
-          exportOptions(
-            profile.ios?.exportMethod ?? (profile.distribution === "store" ? "app-store-connect" : "release-testing"),
-          ),
-        )
+      case "Archive":
+        iosSigning = await installSigning({
+          vault: vault ?? (await openVault(vaultDir())),
+          bundleId,
+          kind: iosKind,
+          workDir: dir,
+          spawn: signingSpawn,
+          homeDir: signingHome,
+        })
         break
+      case "Export":
+        if (!iosSigning) throw new Error("No signing credentials were installed for export.")
+        writeFileSync(join(dir, "ExportOptions.plist"), exportOptions(exportMethod, bundleId, iosSigning))
+        break
+      case "Gradle": {
+        if (!requiresAndroidSigning) break
+        androidSigning = await gradleSigningArgs({ vault: vault ?? (await openVault(vaultDir())), workDir: dir })
+        for (const secret of Object.values(androidSigning.env)) {
+          for (const line of secret.split(/\r?\n/)) if (line) secretValues.add(line)
+        }
+        break
+      }
     }
     const restore =
       step.name === "Gradle" && profile.autoIncrement ? patchVersionCode(root, initial.buildNumber, skip) : undefined
     try {
       const simulator = step.name === "Build"
       const argv = simulator || step.name === "Archive" ? workspaceArguments(step, profile.ios?.scheme) : step.argv
-      await command(step, argv)
+      if (step.name === "Archive" && iosSigning) {
+        // A workspace-wide provisioning UUID would also apply to CocoaPods targets.
+        // Xcode gives -xcconfig precedence and expands the lookup for each bundle ID.
+        const settings = join(dir, "Signing.xcconfig")
+        const key = bundleId.replace(/[^a-z0-9_]/gi, "_")
+        writeFileSync(
+          settings,
+          [
+            `SHIPDECK_PROFILE_${key} = ${iosSigning.profileUuid}`,
+            "PROVISIONING_PROFILE_SPECIFIER = $(SHIPDECK_PROFILE_$(PRODUCT_BUNDLE_IDENTIFIER:c99extidentifier))",
+            "",
+          ].join("\n"),
+        )
+        await command(step, [
+          ...argv.filter((arg) => arg !== "-allowProvisioningUpdates"),
+          "-xcconfig",
+          settings,
+          "CODE_SIGN_STYLE=Manual",
+          `DEVELOPMENT_TEAM=${iosSigning.teamId}`,
+          `PROVISIONING_PROFILE_SPECIFIER=${iosSigning.profileUuid}`,
+          `CODE_SIGN_IDENTITY=${iosSigning.codeSignIdentity}`,
+        ])
+      } else if (step.name === "Export") {
+        await command(
+          step,
+          argv.filter((arg) => arg !== "-allowProvisioningUpdates"),
+        )
+      } else if (step.name === "Gradle" && androidSigning) {
+        await command({ ...step, env: { ...step.env, ...androidSigning.env } }, [...argv, ...androidSigning.args])
+      } else {
+        await command(step, argv)
+      }
       if (build.state === "canceled" || !step.artifactGlob) return
       const output = findArtifact(step.artifactGlob, simulator)
       if (simulator) {
@@ -330,6 +428,26 @@ export function startBuild({
     let completed = 0
     try {
       if (build.state === "canceled") return build
+      if (
+        !remote &&
+        requiresIosSigning &&
+        (!bundleId || !hasIosSigning(vault ?? signingMetadata(), bundleId, iosKind))
+      ) {
+        index = steps.findIndex(({ name }) => name === "Archive")
+        throw new SigningMissing(
+          bundleId
+            ? "No current iOS signing credentials match the bundle ID and distribution."
+            : "Set expo.ios.bundleIdentifier before generating signing credentials.",
+        )
+      }
+      if (
+        !remote &&
+        requiresAndroidSigning &&
+        !(vault ?? signingMetadata()).has(androidSigningScope, androidKeystoreName)
+      ) {
+        index = steps.findIndex(({ name }) => name === "Gradle")
+        throw new SigningMissing("The vault has no Android signing keystore.")
+      }
       const [commit, branch] = await Promise.all([
         runGit(["rev-parse", "--short", "HEAD"], root).catch(() => ""),
         runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], root).catch(() => ""),
@@ -359,7 +477,8 @@ export function startBuild({
         }
         if (build.state !== "running") return build
       }
-      if (hasFingerprintTool(root)) {
+      // A remote build's native tree lives on the runner, so its fingerprint can't be taken here.
+      if (!remote && hasFingerprintTool(root)) {
         try {
           const { hash, sources } = await projectFingerprint(root, undefined, {
             env: { ...process.env, ...profile.env, CI: "1", ...secrets },
@@ -389,22 +508,40 @@ export function startBuild({
         finishedAt: now(),
         progress: Math.round((completed / steps.length) * 100),
         // Known rules over the whole log, then the generic fallback over its tail.
-        triage: knownCause(store.readLog(initial.id), { os, runner: runner.id, toolchain: runner }) ??
-          triage(
-            recent.map((entry) => entry.text),
-            { os, runner: runner.id, toolchain: runner },
-            recent[0]?.n,
-          ) ?? {
-            summary: "build failed",
-            title: `${name} failed`,
-            cause: line.text,
-            fix: "Review the build log and retry.",
-            logLine: line.n,
-            logTotal: line.n,
-          },
+        triage:
+          error instanceof SigningMissing
+            ? {
+                summary: "Signing missing",
+                title: "Signing missing",
+                cause: message,
+                fix: `Run ${signingFix}`,
+                logLine: line.n,
+                logTotal: line.n,
+              }
+            : (knownCause(store.readLog(initial.id), { os, runner: runner.id, toolchain: runner }) ??
+              triage(
+                recent.map((entry) => entry.text),
+                { os, runner: runner.id, toolchain: runner },
+                recent[0]?.n,
+              ) ?? {
+                summary: "build failed",
+                title: `${name} failed`,
+                cause: line.text,
+                fix: "Review the build log and retry.",
+                logLine: line.n,
+                logTotal: line.n,
+              }),
       })
     } finally {
       clearTimeout(progressTimer)
+      try {
+        await iosSigning?.cleanup()
+      } catch {
+        log("err", "Could not finish cleaning up the temporary iOS signing files.")
+      } finally {
+        androidSigning?.cleanup()
+        await remote?.dispose()
+      }
     }
     return build
   })

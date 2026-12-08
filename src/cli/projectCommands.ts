@@ -16,6 +16,7 @@ import {
   updateChannel,
 } from "../core/updates/workflow"
 import { openVault } from "../core/vault"
+import { refuseAgent } from "./agentGuard"
 
 export const PROJECT_USAGE = {
   update: [
@@ -52,6 +53,7 @@ function usage(command: Command, error?: string): number {
 
 async function approveProduction(channel: string, action: string): Promise<boolean> {
   if (channel.toLowerCase() !== "production") return true
+  refuseAgent(`Production ${action}`)
   if (!process.stdin.isTTY || !process.stderr.isTTY) return false
   const prompt = createInterface({ input: process.stdin, output: process.stderr })
   try {

@@ -4,7 +4,9 @@ import { resolveProfile } from "../core/config"
 import { loadConfig, probeLocalRunner } from "../core/deck"
 import { buildSecrets } from "../core/env"
 import { findProjectRoot, readProject } from "../core/project"
+import { probeSshRunner } from "../core/runners/ssh"
 import { openStore } from "../core/store"
+import { readyRunner } from "./readyRunner"
 
 export const BUILD_USAGE = "shipdeck build -p <ios|android|all> --profile <name> [--json]"
 
@@ -50,12 +52,13 @@ export async function buildCommand(args: string[], cwd = process.cwd()): Promise
       return 2
     }
     const profile = resolveProfile(config, profileName)
-    if (profile.runner !== "local") {
-      console.error("Starting builds on SSH runners isn't available yet")
-      return 1
+    const configured = config.runners.find((runner) => runner.id === profile.runner)
+    if (profile.runner !== "local" && !configured) {
+      console.error(`Unknown runner "${profile.runner}". Add it to "runners" in shipdeck.json.`)
+      return 2
     }
     const project = await readProject(root)
-    const runner = probeLocalRunner()
+    const runner = configured ? await readyRunner(await probeSshRunner(configured)) : probeLocalRunner()
     const store = openStore()
     try {
       const options: Parameters<typeof startBuildAll>[0] = {

@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { defaultConfig, readConfig, resolveProfile, type ShipdeckConfig } from "./config"
+import { signingMetadata, storeAccountRows } from "./credentials/accounts"
+import { credentialRows } from "./credentials/ios"
 import { listEnv } from "./env"
 import type { ConfigEntry, Deck, Runner } from "./model"
 import { notifyTargets } from "./notify"
@@ -158,11 +160,13 @@ export async function loadDeck({
   const builds = store.listBuilds()
   const runners: Runner[] = [
     probeLocalRunner(),
+    // Probing over ssh can take seconds; builds and `shipdeck runners check` probe on demand.
     ...config.runners.map(
-      ({ id, host, os }): Runner => ({
-        id,
-        host,
-        os,
+      (runner): Runner => ({
+        id: runner.id,
+        host: runner.user ? `${runner.user}@${runner.host}` : runner.host,
+        os: runner.os ?? "linux",
+        ssh: runner,
         kind: "ssh",
         osVersion: "",
         cores: 0,
@@ -183,6 +187,7 @@ export async function loadDeck({
     }
   }
 
+  const signing = signingMetadata()
   return {
     project,
     runners,
@@ -191,7 +196,8 @@ export async function loadDeck({
     ...(notes && { releaseNotes: notes }),
     channels,
     updates: updateStore.listUpdates(),
-    credentials: [],
+    credentials: credentialRows(signing),
+    storeAccounts: storeAccountRows(signing, config.submit),
     env: listEnv(root, config),
     profiles,
     // The New build picker labels each profile ("store", "internal · dev client").
@@ -212,7 +218,7 @@ export async function loadDeck({
 }
 
 /** Projects outside Git can still open the deck with an empty release-notes page. */
-async function releaseNotes(root: string): Promise<Deck["releaseNotes"]> {
+export async function releaseNotes(root: string): Promise<Deck["releaseNotes"]> {
   try {
     const since = await lastReleaseTag(root)
     const commits = await commitsSince(root, since)

@@ -448,3 +448,103 @@ test("real Updates opens the guard result and persists publish, rollout, and rol
     ["rollback", "production"],
   ])
 })
+
+test("real Submit waits for confirmation and records the human actor", async () => {
+  const source = demoDeck()
+  const original = source.builds[0]
+  if (!original) throw new Error("Missing demo build")
+  const build = { ...original, id: 501, os: "android", artifact: "/tmp/test.aab", state: "ok" } as const
+  const approvals: unknown[] = []
+  await withDeck(
+    {
+      deck: { ...source, demo: false, builds: [build], submissions: [] },
+      initialSection: "submit",
+      onSubmitBuild: async (entry, target, track, rollout, actor) => {
+        approvals.push([entry.id, target, track, rollout, actor])
+        return {
+          id: 1,
+          buildId: entry.id,
+          store: target,
+          track,
+          rolloutPercent: rollout,
+          state: "ok",
+          label: "uploaded",
+          createdAt: source.now,
+          by: actor,
+        }
+      },
+    },
+    async ({ press, frame }) => {
+      await press("n")
+      expect(frame()).toContain("Build #501")
+      expect(approvals).toHaveLength(0)
+      await press("ESCAPE")
+      expect(approvals).toHaveLength(0)
+      await press("n", "t", "RETURN")
+      expect(approvals).toEqual([[501, "play", "alpha", undefined, { kind: "human", name: "you" }]])
+      expect(frame()).toContain("uploaded")
+    },
+  )
+})
+
+test("real Devices loads asynchronously and registers through its one-line prompt", async () => {
+  const source = demoDeck()
+  const loading = Promise.withResolvers<import("../src/core/model").Device[]>()
+  const registrations: string[][] = []
+  await withDeck(
+    {
+      deck: { ...source, demo: false, devices: [], deviceInventory: undefined },
+      initialSection: "devices",
+      onLoadDevices: () => loading.promise,
+      onAddDevice: async (name, udid) => {
+        registrations.push([name, udid])
+        return [
+          {
+            id: "new",
+            os: "ios",
+            name,
+            udid,
+            model: "",
+            owner: "",
+            registered: true,
+            inProfile: false,
+            inProfileKnown: false,
+          },
+        ]
+      },
+    },
+    async ({ press, frame }) => {
+      expect(frame()).toContain("Devices (0)")
+      loading.resolve([])
+      await press("a")
+      expect(frame()).toContain("Name | UDID")
+      await press("P", "h", "o", "n", "e", "|", "1", "2", "3", "RETURN")
+      expect(registrations).toEqual([["Phone", "123"]])
+      expect(frame()).toContain("Phone · 123")
+    },
+  )
+})
+
+test("y on a real agent request records the person's approval", async () => {
+  const base = demoDeck()
+  const deck = { ...base, demo: false }
+  const calls: [string, string][] = []
+  const first = base.approvals[0]
+  if (!first) throw new Error("demo deck has an approval")
+  await withDeck(
+    {
+      deck,
+      initialSection: "agents",
+      onResolveApproval: (id, decision) => {
+        calls.push([id, decision])
+        return true
+      },
+      onLoadApprovals: () => base.approvals.map((a) => (a.id === first.id ? { ...a, status: "approved" as const } : a)),
+    },
+    async ({ press, frame }) => {
+      await press("y")
+      expect(calls).toEqual([[first.id, "approved"]])
+      expect(frame()).toContain("Approved request")
+    },
+  )
+})

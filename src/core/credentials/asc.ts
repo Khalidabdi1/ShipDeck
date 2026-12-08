@@ -146,12 +146,90 @@ export function ascClient({
     return ((await response.json()) as { data: T }).data
   }
 
+  async function setTestFlightNotes({
+    appId,
+    bundleId,
+    version,
+    buildNumber,
+    notes,
+    uploadedAfter,
+  }: {
+    appId?: string
+    bundleId?: string
+    version: string
+    buildNumber: number
+    notes: string
+    uploadedAfter: number
+  }): Promise<void> {
+    const app =
+      appId ??
+      (bundleId &&
+        (await list<Resource<"apps", { bundleId: string }>>("apps", { "filter[bundleId]": bundleId })).find(
+          ({ attributes }) => attributes.bundleId === bundleId,
+        )?.id)
+    if (!app) throw new Error("The App Store Connect app could not be found for release notes.")
+    type UploadedBuild = Resource<"builds", { uploadedDate: string }> & {
+      relationships?: { preReleaseVersion?: { data?: { id: string } } }
+    }
+    const query = new URLSearchParams({
+      "filter[app]": app,
+      "filter[version]": String(buildNumber),
+      include: "preReleaseVersion",
+    })
+    const deadline = Date.now() + 15 * 60_000
+    do {
+      const result = (await (await send(`/v1/builds?${query}`)).json()) as {
+        data: UploadedBuild[]
+        included?: Resource<"preReleaseVersions", { version: string; platform: string }>[]
+      }
+      const versions = new Set(
+        result.included
+          ?.filter(({ attributes }) => attributes.version === version && attributes.platform === "IOS")
+          .map(({ id }) => id),
+      )
+      const build = result.data.find(
+        ({ attributes, relationships }) =>
+          Date.parse(attributes.uploadedDate) >= uploadedAfter &&
+          versions.has(relationships?.preReleaseVersion?.data?.id ?? ""),
+      )
+      if (build) {
+        const localizations = await list<Resource<"betaBuildLocalizations", { locale: string }>>(
+          `builds/${encodeURIComponent(build.id)}/betaBuildLocalizations`,
+        )
+        const existing = localizations.find(({ attributes }) => attributes.locale === "en-US")
+        const attributes = { whatsNew: notes }
+        if (existing) {
+          const response = await send(resourcePath(existing.type, existing.id), "PATCH", {
+            data: { id: existing.id, type: existing.type, attributes },
+          })
+          await response.body?.cancel()
+        } else {
+          await create(
+            "betaBuildLocalizations",
+            { ...attributes, locale: "en-US" },
+            {
+              build: { data: relation("builds", build.id) },
+            },
+          )
+        }
+        return
+      }
+      await sleep(15_000)
+    } while (Date.now() < deadline)
+    throw new Error("App Store Connect has not made the build available for release notes yet.")
+  }
+
   return {
     listCertificates: () => list<AscCertificate>("certificates"),
     createCertificate: (csr: string, type: CertificateType) =>
       create<AscCertificate>("certificates", { csrContent: csr, certificateType: type }),
     async revokeCertificate(id: string) {
       await send(resourcePath("certificates", id), "DELETE")
+    },
+    setTestFlightNotes,
+    async verify() {
+      const response = await send("/v1/apps?limit=1")
+      await response.body?.cancel()
     },
     listBundleIds: (identifier?: string) =>
       list<AscBundleId>("bundleIds", identifier ? { "filter[identifier]": identifier } : {}),

@@ -77,6 +77,8 @@ export function projectFromConfig(root: string, appConfig: unknown, pkgJson: unk
     root: projectRoot,
     displayPath: displayPath(projectRoot, app.slug, resolve(home)),
     bundleId: app.ios?.bundleIdentifier ?? app.android?.package ?? "",
+    ...(app.ios?.bundleIdentifier && { iosBundleId: app.ios.bundleIdentifier }),
+    ...(app.android?.package && { androidPackage: app.android.package }),
     sdk: sdk ?? "",
     version: app.version ?? pkg.version ?? "0.0.0",
     buildNumber: buildNumber(app.ios?.buildNumber) ?? buildNumber(app.android?.versionCode) ?? 1,

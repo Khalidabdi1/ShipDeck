@@ -1,11 +1,12 @@
 import { join } from "node:path"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ZodError } from "zod"
 import { readConfig } from "../../core/config"
 import { probeLocalRunner } from "../../core/deck"
-import type { Agent, Build, Deck, LogLine, Update } from "../../core/model"
+import type { Actor, Agent, Build, Credential, Deck, Device, LogLine, Submission, Update } from "../../core/model"
 import { pickedByDefault, storeText } from "../../core/releasenotes"
+import { canSubmitBuild, submissionTarget } from "../../core/submit"
 import type { PublishResult } from "../../core/updates/workflow"
 import { copyToClipboard } from "../clipboard"
 import { type Focus, FocusContext, stepCursor } from "../focus"
@@ -42,6 +43,19 @@ export interface AppProps {
   onReload?: (buildsOnly?: boolean) => Promise<Deck>
   onStartBuild?: (choice: NewBuildState) => Promise<void> | Promise<readonly Build[] | undefined>
   onCancelBuild?: (id: number) => boolean
+  onLoadDevices?: () => Promise<Device[]>
+  onAddDevice?: (name: string, udid: string) => Promise<Device[]>
+  onIosSigning?: (action: "generate" | "renew", bundleId: string, internal: boolean) => Promise<void>
+  onImportKeystore?: (path: string, alias: string) => Promise<void>
+  onExportCredential?: (row: Credential, directory: string) => Promise<void>
+  submissionBuilds?: () => Build[]
+  onSubmitBuild?: (
+    build: Build,
+    target: Submission["store"],
+    track: string,
+    rollout: number | undefined,
+    approvedBy: Actor,
+  ) => Promise<Submission>
   onSetEnv?: (profile: string, name: string, value: string, secret: boolean) => Promise<void>
   onDeleteEnv?: (profile: string, name: string) => Promise<void>
   onPullEnv?: (profile: string) => Promise<string>
@@ -50,6 +64,10 @@ export interface AppProps {
   onUpdateRollout?: (channel: string, percent: number) => Promise<void>
   onRollbackUpdate?: (channel: string) => Promise<Update>
   onPauseAgent?: (agentId: string, paused: boolean) => Agent | undefined
+  /** Record a person's answer to an agent's request; false if it expired or was already answered. */
+  onResolveApproval?: (approvalId: string, decision: "approved" | "denied") => boolean
+  /** Fresh approvals from the store: agents ask while the deck is open. */
+  onLoadApprovals?: () => Deck["approvals"]
   readBuildLog?: (id: number, full: boolean) => LogLine[]
   schedule?: typeof scheduleTimeout
   onFirstRunContinue?: (choice: FirstRunChoice) => Promise<Deck>
@@ -95,6 +113,10 @@ function scheduleTimeout(callback: () => void, ms: number): () => void {
 
 type EnvDraft = { profile: string; name: string; value: string; secret: boolean; field: "name" | "value" }
 
+type LinePrompt = { label: string; value: string; confirm: (value: string) => void }
+const PLAY_TRACKS = ["internal", "alpha", "beta", "production"]
+type SubmissionDraft = { builds: Build[]; selected: number; track: string; rollout: number }
+
 function printable(char: string): boolean {
   const code = char.charCodeAt(0)
   return code >= 32 && (code < 127 || code >= 160)
@@ -112,7 +134,16 @@ export function App({
   onReload,
   onStartBuild,
   onCancelBuild,
+  onLoadDevices,
+  onAddDevice,
+  onIosSigning,
+  onImportKeystore,
+  onExportCredential,
+  submissionBuilds,
+  onSubmitBuild,
   onPauseAgent,
+  onResolveApproval,
+  onLoadApprovals,
   onSetEnv,
   onDeleteEnv,
   onPullEnv,
@@ -124,14 +155,14 @@ export function App({
   schedule = scheduleTimeout,
 }: AppProps) {
   const [configuredDeck, setConfiguredDeck] = useState<Deck>()
-  const deck = configuredDeck ?? initialDeck
+  const snapshot = configuredDeck ?? initialDeck
   const [setupDone, setSetupDone] = useState(false)
   const [setupSelected, setSetupSelected] = useState(0)
   const [setupBusy, setSetupBusy] = useState(false)
   const [setupError, setSetupError] = useState<string>()
   const [decisions, setDecisions] = useState(() => new Map<string, ApprovalDecision>())
   const inSetup = firstRun && !setupDone
-  const setupChoices = setupOptions(deck)
+  const setupChoices = setupOptions(snapshot)
   const renderer = useRenderer()
   const { width, height } = useTerminalDimensions()
   const [section, setSection] = useState<SectionId>(initialSection)
@@ -143,6 +174,26 @@ export function App({
   const [flash, setFlash] = useState<Flash & { revokeAgentId?: string }>()
   const [reveal, setReveal] = useState<EnvReveal>()
   const [envDraft, setEnvDraft] = useState<EnvDraft>()
+  const [linePrompt, setLinePrompt] = useState<LinePrompt>()
+  const [submissionDraft, setSubmissionDraft] = useState<SubmissionDraft>()
+  const [submitting, setSubmitting] = useState(false)
+  const [liveDevices, setLiveDevices] = useState<Device[]>()
+  useEffect(() => {
+    if (section !== "devices" || inSetup || initialDeck.demo || !onLoadDevices) return
+    let active = true
+    void onLoadDevices().then(
+      (devices) => {
+        if (active) setLiveDevices(devices)
+      },
+      () => {
+        if (active) setFlash({ tone: "err", text: "Could not load App Store Connect devices" })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [section, inSetup, initialDeck, onLoadDevices])
+  const deck = liveDevices ? { ...snapshot, devices: liveDevices } : snapshot
   const changingProject = useRef(false)
   const keyCount = useRef(0)
   const editing = useRef(false)
@@ -150,7 +201,7 @@ export function App({
   useEffect(() => flash && schedule(() => setFlash(undefined), FLASH_DURATION), [flash, schedule])
   useEffect(() => reveal && schedule(() => setReveal(undefined), REVEAL_DURATION), [reveal, schedule])
   const [envProfile, setEnvProfile] = useState<string | null>(() =>
-    deck.profiles.includes("production") ? "production" : (deck.profiles[0] ?? null),
+    snapshot.profiles.includes("production") ? "production" : (snapshot.profiles[0] ?? null),
   )
   const cursor = cursors[section] ?? HOME
   const sel = cursor.top
@@ -238,6 +289,14 @@ export function App({
       })
   }
 
+  const beginSubmission = (selected?: Build) => {
+    const builds = (submissionBuilds?.() ?? deck.builds).filter((build) => canSubmitBuild(build))
+    const index = selected ? builds.findIndex(({ id }) => id === selected.id) : 0
+    if (index < 0 || !builds.length) return report("info", "No successful build with a store artifact")
+    setSubmissionDraft({ builds, selected: index, track: "internal", rollout: 100 })
+    goSection("submit")
+  }
+
   const refreshProject = async () => {
     if (onReload) setConfiguredDeck(await onReload())
   }
@@ -280,7 +339,7 @@ export function App({
 
   const hasRunningBuild = !deck.demo && deck.builds.some(({ state }) => state === "running")
   useEffect(() => {
-    if (!hasRunningBuild || !onReload) return
+    if ((!hasRunningBuild && !submitting) || !onReload) return
     let stopped = false
     let cancel = () => {}
     const poll = async () => {
@@ -294,6 +353,7 @@ export function App({
             ...current,
             builds,
             logs: next.logs,
+            submissions: next.submissions,
             now: next.now,
             runners: current.runners.map((runner) => ({
               ...runner,
@@ -311,7 +371,7 @@ export function App({
       stopped = true
       cancel()
     }
-  }, [hasRunningBuild, initialDeck, onReload, schedule])
+  }, [hasRunningBuild, submitting, initialDeck, onReload, schedule])
 
   const openLog = (build: Build) => readBuildLog?.(build.id, true) ?? deck.logs[build.id] ?? []
   const liveBuildId =
@@ -344,7 +404,31 @@ export function App({
     cancel = schedule(refresh, 1_000)
     return () => cancel()
   }, [initialDeck, liveBuildId, onReload, readBuildLog, schedule])
-  const pending = deck.approvals.filter((approval) => !decisions.has(approval.id))
+  const pending = deck.approvals.filter(
+    (approval) =>
+      !decisions.has(approval.id) &&
+      !approval.status &&
+      (approval.expiresAt === undefined || approval.expiresAt > Date.now()),
+  )
+  const reloadApprovals = useCallback(() => {
+    if (!onLoadApprovals) return
+    try {
+      const approvals = onLoadApprovals()
+      setConfiguredDeck((previous) => ({ ...(previous ?? initialDeck), approvals }))
+    } catch {
+      // Keep the last list and retry on the next poll.
+    }
+  }, [initialDeck, onLoadApprovals])
+  useEffect(() => {
+    if (section !== "agents" || deck.demo || !onLoadApprovals) return
+    let cancel: () => void
+    const poll = () => {
+      reloadApprovals()
+      cancel = schedule(poll, 1_000)
+    }
+    cancel = schedule(poll, 1_000)
+    return () => cancel()
+  }, [section, deck.demo, onLoadApprovals, reloadApprovals, schedule])
   const agentId = page?.kind === "agentSession" ? page.agentId : deck.agents[sel]?.id
   const sessionApproval =
     page?.kind === "agentSession" && page.sessionId
@@ -386,6 +470,30 @@ export function App({
       </text>
     </box>
   )
+  const submitCandidate = submissionDraft?.builds[submissionDraft.selected]
+  const actionFooter = linePrompt ? (
+    <box flexDirection="row" gap={1} height={1} flexShrink={0}>
+      <text fg={color.muted}>{linePrompt.label}</text>
+      <input
+        focused
+        flexGrow={1}
+        focusedBackgroundColor={color.line}
+        focusedTextColor={color.ink}
+        cursorColor={color.accent}
+        value={linePrompt.value}
+        onInput={(value) => setLinePrompt({ ...linePrompt, value })}
+      />
+      <text fg={color.faint}>enter Confirm · esc Cancel</text>
+    </box>
+  ) : submissionDraft && submitCandidate ? (
+    <text fg={color.accent} flexShrink={0}>
+      {`Build #${submitCandidate.id} · ${submitCandidate.version} · ${
+        submitCandidate.os === "ios"
+          ? "App Store Connect · TestFlight"
+          : `Google Play · ${submissionDraft.track} · ${submissionDraft.rollout}%`
+      }`}
+    </text>
+  ) : null
   const view = page
     ? pageView(page, deck, width, height, decisions, !showKeys)
     : viewFor(
@@ -406,6 +514,57 @@ export function App({
     setFlash(undefined)
     const name = key.sequence === "%" || (key.shift && key.name === "5") ? "%" : key.name
     const enter = key.name === "return" || key.name === "enter"
+    if (linePrompt) {
+      if (name === "escape" || (key.ctrl && name === "c")) {
+        key.preventDefault()
+        return setLinePrompt(undefined)
+      }
+      if (enter && !key.repeated) {
+        key.preventDefault()
+        return linePrompt.confirm(linePrompt.value.trim())
+      }
+      return
+    }
+    if (submissionDraft && submitCandidate && onSubmitBuild) {
+      if (name === "escape" || (key.ctrl && name === "c")) return setSubmissionDraft(undefined)
+      if (name === "up" || name === "down") {
+        const selected =
+          (submissionDraft.selected + (name === "up" ? -1 : 1) + submissionDraft.builds.length) %
+          submissionDraft.builds.length
+        return setSubmissionDraft({ ...submissionDraft, selected })
+      }
+      if (submitCandidate.os === "android" && name === "t") {
+        return setSubmissionDraft({
+          ...submissionDraft,
+          track: nextChoice(PLAY_TRACKS, submissionDraft.track) ?? "internal",
+        })
+      }
+      if (submitCandidate.os === "android" && name === "%") {
+        return setSubmissionDraft({ ...submissionDraft, rollout: rolloutAfter(submissionDraft.rollout) })
+      }
+      if (enter && !key.repeated) {
+        setSubmissionDraft(undefined)
+        return runProjectAction(async () => {
+          setSubmitting(true)
+          try {
+            const target = submissionTarget(submitCandidate)
+            const result = await onSubmitBuild(
+              submitCandidate,
+              target,
+              target === "play" ? submissionDraft.track : "testflight",
+              target === "play" && submissionDraft.rollout < 100 ? submissionDraft.rollout : undefined,
+              { kind: "human", name: "you" },
+            )
+            if (!onReload) changeDeck({ submissions: [result, ...deck.submissions] })
+            return { tone: "ok", text: `Submitted build #${submitCandidate.id}` }
+          } finally {
+            setSubmitting(false)
+            await refreshProject()
+          }
+        })
+      }
+      return
+    }
     if (envDraft) {
       const { profile, field, name, value, secret } = envDraft
       if (key.name === "escape" || (key.ctrl && key.name === "c")) {
@@ -496,6 +655,16 @@ export function App({
           previous.has(approval.id) ? previous : new Map(previous).set(approval.id, decision),
         )
         return demoResult(decision === "approved" ? "Approved request" : "Denied request")
+      }
+      if (approval && onResolveApproval) {
+        const decision = name === "y" ? "approved" : "denied"
+        const recorded = onResolveApproval(approval.id, decision)
+        reloadApprovals()
+        if (!recorded) return report("warn", "That request expired or was already answered")
+        return report(
+          decision === "approved" ? "ok" : "info",
+          decision === "approved" ? "Approved request" : "Denied request",
+        )
       }
       if (approval) return planned(name === "y" ? "Approving agent requests" : "Denying agent requests")
       if (name === "n") return report("info", "No pending approval")
@@ -778,6 +947,95 @@ export function App({
         return setPage({ kind: "agentSession", agentId: currentAgent.id, sessionId: session?.id })
       }
     }
+    if (!deck.demo && region === "content" && !changingProject.current) {
+      if (onSubmitBuild && section === "submit" && name === "n") return beginSubmission()
+      if (onSubmitBuild && section === "builds" && name === "s") {
+        const build = deck.builds[sel]
+        if (!build) return report("info", "No build selected")
+        return beginSubmission(build)
+      }
+      if (onAddDevice && section === "devices" && name === "a") {
+        return setLinePrompt({
+          label: "Name | UDID",
+          value: "",
+          confirm(value) {
+            const [deviceName, udid, extra] = value.split("|").map((field) => field.trim())
+            if (!deviceName || !udid || extra !== undefined)
+              return report("warn", "Enter a name and UDID separated by |")
+            setLinePrompt(undefined)
+            return runProjectAction(async () => {
+              setLiveDevices(await onAddDevice(deviceName, udid))
+              return { tone: "ok", text: `Registered ${deviceName}` }
+            })
+          },
+        })
+      }
+      if (section === "credentials") {
+        const row = deck.credentials[sel]
+        if (onIosSigning && (name === "g" || name === "r")) {
+          const bundle =
+            row?.os === "ios" && row.detail
+              ? row.detail
+              : (deck.project.iosBundleId ?? (deck.project.androidPackage ? "" : deck.project.bundleId))
+          if (!bundle) return report("warn", "Set expo.ios.bundleIdentifier first")
+          const action = name === "r" ? "renew" : "generate"
+          return setLinePrompt({
+            label: `${action === "renew" ? "Renew" : "Generate"} ${bundle} · store or internal`,
+            value: row?.id.includes(":IOS_APP_ADHOC:") ? "internal" : "store",
+            confirm(value) {
+              if (value !== "store" && value !== "internal") return report("warn", "Enter store or internal")
+              setLinePrompt(undefined)
+              return runProjectAction(async () => {
+                await onIosSigning(action, bundle, value === "internal")
+                await refreshProject()
+                return { tone: "ok", text: `${action === "renew" ? "Renewed" : "Generated"} iOS signing` }
+              })
+            },
+          })
+        }
+        if (onImportKeystore && name === "u") {
+          return setLinePrompt({
+            label: "Keystore path | alias",
+            value: "",
+            confirm(value) {
+              const [path, alias, extra] = value.split("|").map((field) => field.trim())
+              if (!path || !alias || extra !== undefined) return report("warn", "Enter a path and alias separated by |")
+              setLinePrompt(undefined)
+              return runProjectAction(async () => {
+                editing.current = true
+                try {
+                  await renderer.suspend()
+                  await onImportKeystore(path, alias)
+                } finally {
+                  try {
+                    await renderer.resume()
+                  } finally {
+                    editing.current = false
+                  }
+                }
+                await refreshProject()
+                return { tone: "ok", text: "Imported Android keystore" }
+              })
+            },
+          })
+        }
+        if (onExportCredential && name === "x") {
+          if (!row || row.state === "missing") return report("info", "Select an installed credential")
+          return setLinePrompt({
+            label: "New export directory",
+            value: "",
+            confirm(directory) {
+              if (!directory) return report("warn", "Enter a directory")
+              setLinePrompt(undefined)
+              return runProjectAction(async () => {
+                await onExportCredential(row, directory)
+                return { tone: "ok", text: `Exported signing credentials to ${directory}` }
+              })
+            },
+          })
+        }
+      }
+    }
     if (section === "submit" && name === "w") {
       const notes = deck.releaseNotes
       return setPage({
@@ -950,7 +1208,21 @@ export function App({
     delete counts.credentials
     delete counts.env
   }
-  const hintBar = showKeys ? keysOverlayHints : view.hints
+  const hintBar: readonly Hint[] = showKeys
+    ? keysOverlayHints
+    : submissionDraft
+      ? [
+          ["↑↓", "Build"],
+          ...(submitCandidate?.os === "android"
+            ? ([
+                ["t", "Track"],
+                ["%", "Rollout"],
+              ] as const)
+            : []),
+          ["enter", "Submit"],
+          ["esc", "Cancel"],
+        ]
+      : view.hints
   const focus: Focus = page ? { region: "content", zone: 0 } : { region, zone: cursor.zone }
   const overlay = showKeys ? <KeysOverlay width={Math.max(6, width - (width < layout.compactBelow ? 2 : 8))} /> : null
   if (width < layout.compactBelow) {
@@ -976,6 +1248,7 @@ export function App({
           flash={flash}
           overlay={overlay}
         >
+          {actionFooter}
           {view.node}
         </CompactShell>
       </FocusContext.Provider>
@@ -991,6 +1264,7 @@ export function App({
         overlay={overlay}
         sidebarFocused={region === "sidebar" && !page}
       >
+        {actionFooter}
         {view.node}
       </Shell>
     </FocusContext.Provider>

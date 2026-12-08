@@ -1,21 +1,33 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { planBuild } from "../../../src/core/build/plan"
 import { startBuild, startBuildAll } from "../../../src/core/build/run"
+import type { SigningSpawn } from "../../../src/core/credentials/command"
 import type { Project, Runner } from "../../../src/core/model"
 import { openStore } from "../../../src/core/store"
 
+import { fileKeyStore, openVault, type Vault } from "../../../src/core/vault"
+import { distributionCertificate } from "../../support/signing"
+
+const profileUuid = "b3db06c2-8a6e-46ef-91df-2d58a3362f29"
+const signingSpawn: SigningSpawn = (argv) => {
+  const stdout = argv[0] === "plutil" ? (argv[2] === "UUID" ? profileUuid : "TESTTEAM") : ""
+  return exited(0, output(stdout))
+}
+let vault: Vault
 let root: string
 let store: ReturnType<typeof openStore>
 const runner: Runner = { id: "local", kind: "local", os: "macos", osVersion: "", cores: 1, online: true, busy: 0 }
 const expo = process.platform === "win32" ? "expo.cmd" : "expo"
 const gradlew = process.platform === "win32" ? "gradlew.bat" : "gradlew"
 
-beforeEach(() => {
+beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "shipdeck-local-build-"))
   store = openStore(":memory:")
+  const dir = join(root, "vault")
+  vault = await openVault(dir, fileKeyStore(dir))
 })
 
 afterEach(() => {
@@ -175,8 +187,57 @@ function exited(code = 0, stdout = output(), stderr = output()) {
   return { stdout, stderr, exited: Promise.resolve(code), kill() {} }
 }
 
+async function androidCredentials() {
+  await vault.put(
+    "android-signing",
+    "keystore",
+    JSON.stringify({
+      bytes: Buffer.from("fixture keystore").toString("base64"),
+      alias: "release",
+      storePassword: "fixture-store-password",
+      keyPassword: "fixture-key-password",
+    }),
+    { kind: "keystore" },
+  )
+}
+
+async function iosCredentials(type = "IOS_APP_STORE") {
+  await vault.put(
+    "ios-signing",
+    type,
+    JSON.stringify({
+      p12: Buffer.from("fixture p12").toString("base64"),
+      profile: Buffer.from("fixture profile").toString("base64"),
+      password: "fixture-signing-password",
+      certificate: distributionCertificate,
+    }),
+    { kind: "ios-signing", info: { bundleId: "app.harbor", profileType: type, teamId: "TESTTEAM" } },
+  )
+}
+
+test.each(["ios", "android"] as const)("%s signing fails fast and prints the setup command", async (os) => {
+  const result = await startBuild({
+    ...options(),
+    os,
+    vault,
+    spawn() {
+      throw new Error("Build spawned before checking credentials")
+    },
+  }).done
+  expect(result.triage).toMatchObject({
+    summary: "Signing missing",
+    fix: expect.stringContaining(
+      os === "ios"
+        ? "shipdeck credentials ios generate --bundle-id app.harbor"
+        : "shipdeck credentials android import --keystore <path> --alias <alias>",
+    ),
+  })
+})
+
 test("builds an Android artifact, streams redacted lines, and restores the native versionCode", async () => {
   file(join(root, "node_modules", ".bin", expo))
+  await androidCredentials()
+  let staged = ""
   const script = join(root, "android", "app", "build.gradle")
   const config = join(root, "app.json")
   file(config, '{"expo":{"android":{"versionCode":10}}}')
@@ -185,18 +246,32 @@ test("builds an Android artifact, streams redacted lines, and restores the nativ
   const handle = startBuild({
     ...base,
     os: "android",
+    vault,
     profile: { ...base.profile, autoIncrement: true, env: { STAGE: "production" } },
     secrets: { TEST_SECRET: "test-secret-value" },
     spawn(argv, opts) {
-      expect(argv).toEqual([join(root, "android", gradlew), ":app:bundleRelease", "--console=plain"])
+      expect(argv.slice(0, 3)).toEqual([join(root, "android", gradlew), ":app:bundleRelease", "--console=plain"])
+      staged = argv[3]?.split("=")[1] ?? ""
+      expect(readFileSync(staged, "utf8")).toBe("fixture keystore")
+      expect(argv[4]).toBe("-Pandroid.injected.signing.key.alias=release")
       expect(opts).toMatchObject({
         stdin: "ignore",
         timeout: 90 * 60_000,
-        env: { CI: "1", STAGE: "production", TEST_SECRET: "test-secret-value" },
+        env: {
+          CI: "1",
+          STAGE: "production",
+          TEST_SECRET: "test-secret-value",
+          "ORG_GRADLE_PROJECT_android.injected.signing.store.password": "fixture-store-password",
+          "ORG_GRADLE_PROJECT_android.injected.signing.key.password": "fixture-key-password",
+        },
       })
       expect(readFileSync(script, "utf8")).toContain("versionCode 11")
       file(join(root, "android", "app", "build", "outputs", "bundle", "release", "harbor.aab"), "bundle")
-      return exited(0, output("line one\r\ntest-secret-", "value\nunfinished"), output("warning\n"))
+      return exited(
+        0,
+        output("line one\r\ntest-secret-", "value\nfixture-store-password\nfixture-key-password\nunfinished"),
+        output("warning\n"),
+      )
     },
   })
   expect(handle.build).toMatchObject({
@@ -211,6 +286,7 @@ test("builds an Android artifact, streams redacted lines, and restores the nativ
     finishedAt: expect.any(Number),
     steps: [{ state: "ok", durationMs: expect.any(Number) }],
   })
+  expect(existsSync(staged)).toBe(false)
   expect(readFileSync(build.artifact ?? "", "utf8")).toBe("bundle")
   expect(build.artifact).toBe(join(root, ".shipdeck", "build", `android-${build.id}`, "harbor.aab"))
   expect(readFileSync(script, "utf8")).toContain("versionCode 10")
@@ -218,10 +294,12 @@ test("builds an Android artifact, streams redacted lines, and restores the nativ
   const logs = store.readLog(build.id)
   expect(logs[0]).toMatchObject({
     stream: "step",
-    text: `${join(root, "android", gradlew)} :app:bundleRelease --console=plain`,
+    text: expect.stringContaining(`${join(root, "android", gradlew)} :app:bundleRelease --console=plain`),
   })
   expect(logs.filter(({ stream }) => stream === "out").map(({ text }) => text)).toEqual([
     "line one",
+    "[redacted]",
+    "[redacted]",
     "[redacted]",
     "unfinished",
   ])
@@ -230,11 +308,15 @@ test("builds an Android artifact, streams redacted lines, and restores the nativ
 
 test("starts both platforms, shares the install, and resolves the generated workspace after Pods", async () => {
   const base = options()
+  await Promise.all([androidCredentials(), iosCredentials()])
   const commands: string[] = []
   const bothNativeStepsStarted = Promise.withResolvers<number>()
   let started = 0
   const handles = startBuildAll({
     ...base,
+    vault,
+    signingSpawn,
+    signingHome: root,
     profile: { ...base.profile, autoIncrement: true },
     spawn(argv, opts) {
       commands.push(argv.join(" "))
@@ -248,12 +330,18 @@ test("starts both platforms, shares the install, and resolves the generated work
         expect(argv).toContain(join(root, "ios", "Generated.xcworkspace"))
         expect(argv).toContain("Generated")
         expect(argv).toContain("CURRENT_PROJECT_VERSION=11")
+        expect(argv).toContain("CODE_SIGN_STYLE=Manual")
+        expect(argv).toContain("DEVELOPMENT_TEAM=TESTTEAM")
+        expect(argv).toContain(`PROVISIONING_PROFILE_SPECIFIER=${profileUuid}`)
+        expect(argv.some((arg) => /^CODE_SIGN_IDENTITY=[A-F0-9]{40}$/.test(arg))).toBe(true)
+        expect(argv).not.toContain("-allowProvisioningUpdates")
       }
       if (argv.includes("-exportArchive")) {
         const plist = argv[argv.indexOf("-exportOptionsPlist") + 1] ?? ""
         const exportDir = argv[argv.indexOf("-exportPath") + 1] ?? ""
-        expect(readFileSync(plist, "utf8")).toContain("<string>app-store-connect</string>")
-        expect(readFileSync(plist, "utf8")).toContain("<string>automatic</string>")
+        expect(readFileSync(plist, "utf8")).toContain("<string>app-store</string>")
+        expect(readFileSync(plist, "utf8")).toContain("<string>manual</string>")
+        expect(readFileSync(plist, "utf8")).toContain(`<key>app.harbor</key><string>${profileUuid}</string>`)
         file(join(exportDir, "Harbor.ipa"), "ipa")
       }
       if (argv[1] === ":app:bundleRelease")
@@ -268,6 +356,11 @@ test("starts both platforms, shares the install, and resolves the generated work
   const [ios, android] = await Promise.all(handles.map(({ done }) => done))
   expect(ios).toMatchObject({ state: "ok", os: "ios", artifact: expect.stringContaining("Harbor.ipa") })
   expect(android).toMatchObject({ state: "ok", os: "android", artifact: expect.stringContaining("harbor.aab") })
+  expect(
+    readdirSync(join(root, ".shipdeck", "build", `ios-${handles[0].build.id}`)).some((name) =>
+      name.startsWith(".shipdeck-ios-"),
+    ),
+  ).toBe(false)
   expect(commands.filter((cmd) => cmd === "npm ci")).toHaveLength(1)
   expect(store.readLog(android?.id ?? 0).some(({ text }) => text.includes("no numeric versionCode"))).toBe(true)
 })
@@ -295,11 +388,13 @@ test("packages a simulator app with ditto", async () => {
 })
 
 test("triages the last 400 lines with the correct full-log line number", async () => {
+  await androidCredentials()
   file(join(root, "node_modules", ".bin", expo))
   mkdirSync(join(root, "android"))
   const { done } = startBuild({
     ...options(),
     os: "android",
+    vault,
     spawn: () => exited(1, output("Building\n".repeat(500)), output("SDK location not found\n")),
   })
   const result = await done
@@ -316,15 +411,19 @@ test("triages the last 400 lines with the correct full-log line number", async (
 })
 
 test("cancels a running child and persists the canceled step", async () => {
+  await androidCredentials()
   file(join(root, "node_modules", ".bin", expo))
   mkdirSync(join(root, "android"))
   const spawned = Promise.withResolvers<void>()
   const exit = Promise.withResolvers<number>()
   const signals: string[] = []
+  let staged = ""
   const handle = startBuild({
     ...options(),
     os: "android",
-    spawn: () => {
+    vault,
+    spawn: (argv) => {
+      staged = argv[3]?.split("=")[1] ?? ""
       spawned.resolve()
       return {
         stdout: output(),
@@ -342,4 +441,42 @@ test("cancels a running child and persists the canceled step", async () => {
   expect(store.listBuilds()[0]?.state).toBe("canceled")
   expect(await handle.done).toMatchObject({ state: "canceled", steps: [{ state: "canceled" }] })
   expect(signals).toEqual(["SIGTERM"])
+  expect(existsSync(staged)).toBe(false)
+})
+
+test("cleans up ad-hoc signing when an iOS archive is canceled", async () => {
+  file(join(root, "node_modules", ".bin", expo))
+  mkdirSync(join(root, "ios", "HarborApp.xcworkspace"), { recursive: true })
+  await iosCredentials("IOS_APP_ADHOC")
+  const base = options()
+  const spawned = Promise.withResolvers<void>()
+  const exit = Promise.withResolvers<number>()
+  const installed = join(
+    root,
+    "Library",
+    "Developer",
+    "Xcode",
+    "UserData",
+    "Provisioning Profiles",
+    `${profileUuid}.mobileprovision`,
+  )
+  let sawProfile = false
+  const handle = startBuild({
+    ...base,
+    os: "ios",
+    profile: { ...base.profile, distribution: "internal" },
+    vault,
+    signingSpawn,
+    signingHome: root,
+    spawn(argv) {
+      sawProfile = existsSync(installed) && argv.includes(`PROVISIONING_PROFILE_SPECIFIER=${profileUuid}`)
+      spawned.resolve()
+      return { ...exited(), exited: exit.promise, kill: () => exit.resolve(143) }
+    },
+  })
+  await Promise.race([spawned.promise, handle.done])
+  expect(sawProfile).toBe(true)
+  handle.cancel()
+  expect((await handle.done).state).toBe("canceled")
+  expect(existsSync(installed)).toBe(false)
 })

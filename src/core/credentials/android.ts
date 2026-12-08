@@ -62,3 +62,8 @@ export async function gradleSigningArgs({ vault, workDir }: { vault: Vault; work
     throw error
   }
 }
+
+export async function exportKeystore(vault: Vault) {
+  const keystore = JSON.parse(await vault.getText(androidSigningScope, androidKeystoreName)) as Keystore
+  return { "signing.keystore": Buffer.from(keystore.bytes, "base64") }
+}

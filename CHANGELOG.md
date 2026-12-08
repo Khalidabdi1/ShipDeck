@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Manage vault-backed signing and store credentials, register iOS devices, and submit builds to App Store Connect or Google Play from the CLI and terminal UI. Sign iOS device archives and Android release builds locally, with setup commands in the build failure card when signing credentials are missing.
+
 - Publish fingerprint-guarded Expo updates to a folder or S3, serve Expo manifests and assets, and change rollouts or roll back from the CLI and terminal UI. Successful local builds save a fingerprint when Expo's fingerprint tooling is installed.
 - Manage profile environment variables and vault-backed secrets with `shipdeck env` and the Env screen. Generate GitHub Actions workflows with `shipdeck ci init`, inspect a secret-free deck with `shipdeck status --json`, and configure webhooks for completed builds and OTA publishes.
 

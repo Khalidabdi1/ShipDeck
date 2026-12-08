@@ -4,13 +4,15 @@ import { type Column, Pane, Platform, Status, Table } from "../components"
 function deviceStatus(device: Device): { state: BuildState; label: string } {
   if (device.connection === "booted") return { state: "running", label: "booted" }
   if (device.connection) return { state: "ok", label: device.connection }
-  if (device.registered && !device.inProfile) return { state: "failed", label: "not in profile" }
+  if (device.registered && device.inProfileKnown !== false && !device.inProfile)
+    return { state: "failed", label: "not in profile" }
   return { state: "queued", label: "offline" }
 }
 
 function installed(device: Device): string {
   if (device.installedBuild) return device.installedBuild
-  if (!device.connection && device.registered) return device.inProfile ? "in profile" : "needs resign"
+  if (!device.connection && device.registered && device.inProfileKnown !== false)
+    return device.inProfile ? "in profile" : "needs resign"
   return "—"
 }
 

@@ -34,10 +34,12 @@ interface GenerateOptions {
   vault: Vault
   bundleId: string
   team?: string
+  type?: "IOS_APP_STORE" | "IOS_APP_ADHOC"
+  devices?: string[]
   spawn?: SigningSpawn
 }
 
-function current(vault: Vault, bundleId: string, type: ProfileType): VaultEntryMeta | undefined {
+function current(vault: Pick<Vault, "list" | "has">, bundleId: string, type: ProfileType): VaultEntryMeta | undefined {
   return vault
     .list(scope)
     .findLast((row) => row.info?.bundleId === bundleId && row.info.profileType === type && vault.has(scope, row.name))
@@ -48,7 +50,18 @@ function pemCertificate(base64: string): string {
 }
 
 /** Store each certificate and its matching profile as one encrypted entry. A renewal cannot mix generations. */
-export async function generateDistribution({ asc, vault, bundleId, team, spawn = signingSpawn }: GenerateOptions) {
+export async function generateDistribution({
+  asc,
+  vault,
+  bundleId,
+  team,
+  type = storeProfile,
+  devices = [],
+  spawn = signingSpawn,
+}: GenerateOptions) {
+  if (type === "IOS_APP_ADHOC" && !devices.length) {
+    throw new Error("Register an iOS device with shipdeck devices add --name <name> --udid <udid> first.")
+  }
   const bundle = (await asc.findBundleId(bundleId)) ?? (await asc.createBundleId(bundleId, bundleId))
   const dir = mkdtempSync(join(tmpdir(), "shipdeck-ios-"))
   const name = randomUUID()
@@ -93,7 +106,7 @@ export async function generateDistribution({ asc, vault, bundleId, team, spawn =
     )
     const reusable = (await asc.listProfiles(bundle.id)).find(
       ({ attributes, relationships }) =>
-        attributes.profileType === storeProfile &&
+        attributes.profileType === type &&
         attributes.profileState === "ACTIVE" &&
         Boolean(attributes.profileContent) &&
         Date.parse(attributes.expirationDate ?? "") > Date.now() &&
@@ -101,7 +114,7 @@ export async function generateDistribution({ asc, vault, bundleId, team, spawn =
     )
     const profile =
       reusable ??
-      (await asc.createProfile(`ShipDeck ${bundleId} ${name.slice(0, 8)}`, storeProfile, bundle.id, [certificateId]))
+      (await asc.createProfile(`ShipDeck ${bundleId} ${name.slice(0, 8)}`, type, bundle.id, [certificateId], devices))
     if (!reusable) newProfileId = profile.id
     const profileContent = profile.attributes.profileContent
     const profileExpiresAt = Date.parse(profile.attributes.expirationDate ?? "")
@@ -124,7 +137,7 @@ export async function generateDistribution({ asc, vault, bundleId, team, spawn =
         certificateExpiresAt,
         profileId: profile.id,
         profileName: profile.attributes.name,
-        profileType: storeProfile,
+        profileType: type,
         profileExpiresAt,
         ...(typeof certificateTeam === "string" ? { teamId: certificateTeam } : {}),
       },
@@ -142,7 +155,7 @@ export async function generateDistribution({ asc, vault, bundleId, team, spawn =
 }
 
 export async function renew(options: GenerateOptions) {
-  const previous = current(options.vault, options.bundleId, storeProfile)
+  const previous = current(options.vault, options.bundleId, options.type ?? storeProfile)
   const replacement = await generateDistribution(options)
   const oldId = previous?.info?.certificateId
   if (previous && typeof oldId === "string" && oldId !== replacement.certificateId) {
@@ -168,6 +181,16 @@ function profileType(kind: SigningKind): ProfileType {
 }
 
 const profileLeases = new Map<string, { count: number; installed: boolean }>()
+
+export function hasIosSigning(vault: Pick<Vault, "list" | "has">, bundleId: string, kind: SigningKind): boolean {
+  const entry = current(vault, bundleId, profileType(kind))
+  return (
+    !!entry &&
+    [entry.info?.certificateExpiresAt, entry.info?.profileExpiresAt].every(
+      (expiry) => typeof expiry !== "number" || expiry > Date.now(),
+    )
+  )
+}
 
 function installProfile(path: string, bytes: Buffer): () => void {
   let lease = profileLeases.get(path)
@@ -230,7 +253,7 @@ export async function installSigning({
     })
   let searchChanged = false
   let originalKeychains: string[] = []
-  let releaseProfile: (() => void) | undefined
+  const releaseProfiles: (() => void)[] = []
   let cleanupPromise: Promise<void> | undefined
   const cleanup = () =>
     (cleanupPromise ??= (async () => {
@@ -251,7 +274,7 @@ export async function installSigning({
         }
       } finally {
         try {
-          releaseProfile?.()
+          for (const release of releaseProfiles) release()
         } finally {
           rmSync(dir, { recursive: true, force: true })
         }
@@ -297,9 +320,14 @@ export async function installSigning({
     rmSync(p12)
     rmSync(profile)
 
-    const profiles = join(homeDir, "Library", "MobileDevice", "Provisioning Profiles")
-    mkdirSync(profiles, { recursive: true, mode: 0o700 })
-    releaseProfile = installProfile(join(profiles, `${profileUuid}.mobileprovision`), bytes)
+    // Xcode 16 moved its profile directory. Keep both locations for older Xcode installations.
+    for (const profiles of [
+      join(homeDir, "Library", "MobileDevice", "Provisioning Profiles"),
+      join(homeDir, "Library", "Developer", "Xcode", "UserData", "Provisioning Profiles"),
+    ]) {
+      mkdirSync(profiles, { recursive: true, mode: 0o700 })
+      releaseProfiles.push(installProfile(join(profiles, `${profileUuid}.mobileprovision`), bytes))
+    }
     const codeSignIdentity = new X509Certificate(Buffer.from(set.certificate, "base64")).fingerprint.replaceAll(":", "")
     return { keychain, profileUuid, teamId, codeSignIdentity, cleanup }
   } catch (error) {
@@ -315,7 +343,7 @@ function expiryState(expiresAt?: number): Credential["state"] {
   return remaining < 30 * 86_400_000 ? "expiring" : "ok"
 }
 
-export function credentialRows(vault: Vault): Credential[] {
+export function credentialRows(vault: Pick<Vault, "list" | "has">): Credential[] {
   const rows: Credential[] = []
   const seen = new Set<string>()
   for (const entry of vault.list(scope).reverse()) {
@@ -378,4 +406,20 @@ export function credentialRows(vault: Vault): Credential[] {
     state: vault.has(androidSigningScope, androidKeystoreName) ? "ok" : "missing",
   })
   return rows
+}
+
+/** Export the selected iOS row as a matching signing set for use on another machine. */
+export async function exportIosSigning(vault: Vault, row: Credential) {
+  const type = row.id.split(":")[1]
+  if (type !== "IOS_APP_STORE" && type !== "IOS_APP_ADHOC" && type !== "IOS_APP_DEVELOPMENT") {
+    throw new Error("No iOS signing credentials selected.")
+  }
+  const entry = current(vault, row.detail, type)
+  if (!entry) throw new Error("No iOS signing credentials selected.")
+  const set = JSON.parse(await vault.getText(scope, entry.name)) as SigningSet
+  return {
+    "signing.p12": Buffer.from(set.p12, "base64"),
+    "signing.password": set.password,
+    "profile.mobileprovision": Buffer.from(set.profile, "base64"),
+  }
 }

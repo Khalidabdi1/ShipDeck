@@ -7,6 +7,7 @@ import type { SigningSpawn } from "../../src/core/credentials/command"
 import { credentialRows, generateDistribution, installSigning, renew } from "../../src/core/credentials/ios"
 import { registerDevices, udidQrPayload } from "../../src/core/devices"
 import { fileKeyStore, openVault } from "../../src/core/vault"
+import { distributionCertificate } from "../support/signing"
 
 const paths: string[] = []
 afterEach(() => {
@@ -112,10 +113,6 @@ test("device registration reuses known UDIDs and emits escaped Profile Service X
   expect(profile).toContain("one=1&amp;two=2")
   for (const field of ["UDID", "PRODUCT", "VERSION"]) expect(profile).toContain(`<string>${field}</string>`)
 })
-
-// Public DER fixture for the fictitious TESTTEAM. Its private key is not part of the fixture.
-const distributionCertificate =
-  "MIIDRTCCAi2gAwIBAgIUCCdGSUQhF5mBKSpG/ioHogFzZocwDQYJKoZIhvcNAQELBQAwMjEdMBsGA1UEAwwURXhhbXBsZSBEaXN0cmlidXRpb24xETAPBgNVBAsMCFRFU1RURUFNMB4XDTI2MTIwODA4MTY0NloXDTM2MTIwNTA4MTY0NlowMjEdMBsGA1UEAwwURXhhbXBsZSBEaXN0cmlidXRpb24xETAPBgNVBAsMCFRFU1RURUFNMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApsXeRzbmQofKGjkj3o2MW3LjOs7/Dd+0kAtFFzKcLzkBjdxVcKa4j4cNo0tmpoeP9V4AZOOp1dqkFy4As+rMJaqfdl+g3QDWRG3s48BEV44QWu6t11mLgl+7Ow9LyiI3W1a56bQtDP9jJE7XbEetDIt40CuopRJhEE5LIFV3IgCL4Tia1IibrGTb5ZmYo2FEp4gzqgtE/l153TSLQm9DFUkdTHRC8HBAB5huJ302HyJFTXl16BwKbqXYskppsPB8OeTszbzW4aMneup6IaawCTrjTGhCuB8M7UNPcYXycfWBYHQ0YI036eb6azD2uC9Wzb2LePfxOnkwYz8CB/eqgQIDAQABo1MwUTAdBgNVHQ4EFgQUvEsh1nyykqcT/DhJGBDfDYW/NOAwHwYDVR0jBBgwFoAUvEsh1nyykqcT/DhJGBDfDYW/NOAwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIMXqHB9YnAV1R2QtDh/Xp27Z+kurEQGdOQrXd3tTnllxQE+76GA4Ejwrbi/eedIikXJ/Bb3/0mlJSe8m/IczgYTbzN5wNz5RqExz77pLTVJONWwMyWRvUxYy97m7PfuRE/pkwqn2Iy7dWKjSZx2w3aVQEICJPuhr7wMkOBi/8RhxU2HGNEgHr2XqYbevNxEMI/R7MRm/NpcDqmJkxPrR9kgleBmHokPiYa70lhLHE9G4+3/sANx7+h+jMJmLXESu8QOlFmhDwZIInMOcmPwkymWByIGlJb8z7FLxTUAOGpO4vNW9ymhIxOxhehMDoxwaxlzgIqArCz5yvRncyzuMg=="
 
 function child(stdout = "", exited = Promise.resolve(0)) {
   return { stdout: new Blob([stdout]).stream(), stderr: new Blob().stream(), exited }
