@@ -1,6 +1,7 @@
 # ShipDeck configuration
 
-Put `shipdeck.json` in your Expo project root. ShipDeck v0.1.0 supports Expo apps. The settings below
+Put `shipdeck.json` in your project root. ShipDeck supports Expo, Expo Exact, Flutter, Swift and
+Kotlin projects (see [Framework](#framework)). The settings below
 build a store-signed iOS archive and Android App Bundle on a Mac, and configure submissions to
 TestFlight and the Google Play internal track. Replace the example App Store Connect identifiers,
 update URL, and webhook reference with your own.
@@ -66,6 +67,36 @@ shipdeck submit --build latest --to app-store
 shipdeck submit --build latest --to play
 ```
 
+## Framework
+
+ShipDeck detects the framework from the project's files, in this order:
+
+| Framework | Detected from |
+| --- | --- |
+| `exact` | `app.json` and `app.contract` |
+| `expo` | `expo` in package.json and an `app.json` or `app.config.*` |
+| `flutter` | `pubspec.yaml` that depends on the Flutter SDK |
+| `kotlin` | `settings.gradle(.kts)` and `app/build.gradle(.kts)`, without React Native or Expo |
+| `swift` | an `.xcworkspace` or `.xcodeproj`, and no package.json |
+
+Set `framework` to override detection, for example when a folder matches more than one:
+
+```json
+{
+  "framework": "swift",
+  "profiles": {
+    "development": { "distribution": "simulator" },
+    "production": { "distribution": "store", "ios": { "scheme": "Pocketlog" } }
+  },
+  "runners": []
+}
+```
+
+Each framework builds with its own tool, which must already be installed on the runner:
+`exact` for Expo Exact, `flutter` for Flutter, `xcodebuild` for Swift, and the project's
+`./gradlew` (or `gradle`) for Kotlin. ShipDeck never installs a toolchain; a missing one stops the
+build before it starts, with a link to get it. OTA updates (`channel`, `updates`) are Expo only.
+
 ## Profiles
 
 | Key | Behavior |
@@ -83,6 +114,7 @@ shipdeck submit --build latest --to play
 | `ios.simulator` | Builds an iOS simulator app. |
 | `android.buildType` | `aab` for an Android App Bundle, the default, or `apk`. |
 | `android.gradleTask` | Overrides `:app:bundleRelease` for AAB or `:app:assembleRelease` for APK. ShipDeck collects artifacts from the corresponding standard release output directory. |
+| `exact.profile` | Expo Exact only: the `exact build --profile` to run. `app-drop` by default. |
 | `node`, `jdk`, `xcode` | Optional version hints. Install and select the toolchains on the runner. |
 
 ## Runners

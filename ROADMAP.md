@@ -82,41 +82,61 @@ come in v0.2.0.
 - [x] Verified with a real Apple account: API key, certificate and App Store profile generation, signed `.ipa` export
 - [x] Verified with a real Apple account: `shipdeck submit --to app-store` uploaded a build that Apple processed and listed in TestFlight
 
-## v0.2.0
+## v0.2.0: more frameworks
 
-Everything that didn't fit in v0.1.0.
+The goal: ship apps that aren't Expo with the same deck. ShipDeck detects the framework from the
+project's files and builds with the toolchain that's already on the machine. It never installs a
+toolchain: when one is missing, it says where to get it.
+
+### Frameworks
+
+- [x] Framework detection: Expo, Expo Exact (`app.json` + `app.contract`), Flutter (`pubspec.yaml`),
+      Swift (`.xcodeproj` / `.xcworkspace`) and Kotlin (`settings.gradle` + `app/`), with a
+      `framework` override in `shipdeck.json`
+- [x] **[Expo Exact](https://github.com/expo/exact)** (early preview): `exact build` per profile, artifacts from `.exact/build`
+- [x] **Flutter:** `flutter build ipa` / `flutter build appbundle`
+- [x] **Swift (native iOS):** `xcodebuild` archive and export with the same certificates and profiles
+- [x] **Kotlin (native Android):** the project's `./gradlew`, with the same keystore and Play upload
+- [x] Toolchain preflight: a missing `exact`, `flutter`, Xcode, JDK or Android SDK stops the build before it starts, with the install link
+- [x] Exact, Flutter and Kotlin builds tested end to end with fake toolchains; a Swift app built with ShipDeck and launched on the iOS simulator
+
+### Submit
+
+- [x] App Store uploads through the App Store Connect build upload API, like
+      [asc](https://github.com/rorkai/App-Store-Connect-CLI): no Xcode or Transporter needed, so uploads work from Linux too
+- [x] `shipdeck submit --ipa <file>` / `--aab <file>`: upload a binary built anywhere, with the same approval rules
+- [x] Xcode SDK check: warn when Xcode is older than Apple's minimum (Xcode 26 now, Xcode 27 from April 2027, ITMS-90725)
+
+### Terminal UI
+
+- [x] Framework badges with identity colours (frame 28)
+- [x] Builds for an Exact project (24), New build for a Swift project (25)
+- [x] Runners: what each runner can build and the toolchain per framework (26)
+- [x] First run with framework detection (27)
+- [x] Problem states: toolchain missing, updates are Expo only, Xcode too old (28)
+
+OTA updates use the expo-updates protocol, so they stay Expo-only; the other frameworks ship through the stores.
+
+## v0.3.0
+
+Everything that didn't fit in v0.2.0.
 
 ### Verification
 
 - [ ] Verified with a real Google Play account: upload to the internal track, then a staged rollout
 - [ ] Verified on a real Android toolchain (JDK 17 + Android SDK): signed `.aab` built locally
 - [ ] Verified on a real ssh runner
+- [ ] Verified with the real `exact` and `flutter` CLIs
 
 ### Features
 
-- **Xcode SDK check:** warn before an upload when the runner's Xcode is older than Apple's required
-  SDK (from April 2027, Apple requires the iOS 27 SDK / Xcode 27).
-- **Store listing metadata:** screenshots, descriptions and keywords for both stores, kept in the repo.
-- **Team vault:** share credentials with teammates, encrypted to each person's key.
-- **Monorepos:** switch between several Expo apps in one repository.
-- **More triage rules:** a community-maintained list of known build failures and their fixes.
-
-### More frameworks
-
-v0.1.0 is Expo only. The build, sign, submit and OTA steps are the same for other mobile
-stacks, so these come in v0.2.0. Each needs its own project detection, build plan and
-failure rules; signing, submit, runners, agents and the TUI are shared.
-
 - **[NitroUI](https://nitro-ui.com/):** Margelo's React + TypeScript framework for native iOS and
   Android apps, which uses its own renderer and Nitro Modules instead of React Native's.
-- **Expo Exact.**
-- **Flutter:** `flutter build ipa` / `flutter build appbundle`, Flutter version checks on runners.
-- **Kotlin (native Android):** Gradle projects without React Native, with the same keystore and
-  Play upload flow.
-- **Swift (native iOS):** Xcode projects and Swift packages, with the same certificates, profiles
-  and App Store Connect upload.
-
-OTA updates use the expo-updates protocol, so they stay Expo-only at first; the others ship through the stores.
+- **Exact OTA:** Expo Exact ships its own update mechanism; serve it from your storage like Expo updates.
+- **Store listing metadata:** screenshots, descriptions and keywords for both stores, kept in the repo.
+- **Team vault:** share credentials with teammates, encrypted to each person's key.
+- **Monorepos:** switch between several apps in one repository.
+- **More triage rules:** a community-maintained list of known build failures and their fixes.
 
 ## Have an idea?
 

@@ -4,16 +4,34 @@
 
 # ShipDeck
 
-**ShipDeck is an open-source terminal UI for shipping Expo apps.** It opens your project, shows
-local build history and logs, and helps you find the cause of common build failures. The goal is
-to build, sign, submit to the App Store and Google Play, and ship over-the-air updates on machines
-you control, with no ShipDeck account or hosted service.
+**ShipDeck is an open-source terminal UI for shipping mobile apps: Expo, Expo Exact, Flutter,
+Swift and Kotlin.** It opens your project, shows local build history and logs, and helps you find
+the cause of common build failures. Build, sign, submit to the App Store and Google Play, and ship
+over-the-air updates for Expo apps, on machines you control, with no ShipDeck account or hosted service.
 
 [![CI](https://github.com/Khalidabdi1/ShipDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/Khalidabdi1/ShipDeck/actions/workflows/ci.yml)
 [![MIT licence](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm: shipdeck-cli](https://img.shields.io/badge/npm-shipdeck--cli-CB3837.svg)](https://www.npmjs.com/package/shipdeck-cli)
 
-**ShipDeck v0.1.0 is the first release.** It supports Expo apps; other frameworks are planned for v0.2.0 (see the [roadmap](ROADMAP.md)).
+**ShipDeck v0.2.0 adds Expo Exact, Flutter, Swift and Kotlin**, App Store uploads through Apple's API,
+and `shipdeck submit --ipa / --aab` for binaries built anywhere (see the [roadmap](ROADMAP.md)).
+
+## Supported frameworks
+
+ShipDeck detects the framework from the project's files and builds with the toolchain already on
+your machine or runner. It never installs a toolchain: if one is missing, the build stops before it
+starts and tells you where to get it. Set `"framework"` in `shipdeck.json` to override detection.
+
+| Framework | Detected from | Builds with | Store submit | OTA updates | Status |
+| --- | --- | --- | --- | --- | --- |
+| Expo | `app.json` / `app.config.*` + `expo` in package.json | `expo prebuild`, then `xcodebuild` / Gradle | App Store, Google Play | Yes | Verified on real apps |
+| [Expo Exact](https://github.com/expo/exact) | `app.json` + `app.contract` | `exact build` | App Store, Google Play | Not yet (v0.3.0) | Early preview; tested with a fake `exact` CLI |
+| Flutter | `pubspec.yaml` with the Flutter SDK | `flutter build ipa` / `appbundle` | App Store, Google Play | No | Tested with a fake `flutter` CLI |
+| Swift (native iOS) | `.xcodeproj` / `.xcworkspace`, no package.json | `xcodebuild` archive and export | App Store | No | Simulator build verified on Xcode 26.2 |
+| Kotlin (native Android) | `settings.gradle` + `app/build.gradle`, no React Native | the project's `./gradlew` | Google Play | No | Tested with a fake Gradle |
+
+Got an `.ipa` or `.aab` from somewhere else? `shipdeck submit --ipa <file> --to app-store` or
+`shipdeck submit --aab <file> --to play` uploads it with the same approval rules.
 
 ## Screens
 
@@ -80,6 +98,20 @@ still in development. [Doop canvas](https://doop.design/c/IMu6-qZkbe)
   </tr>
   <tr>
     <td width="33%" valign="top">
+      <a href=".github/assets/screens/24-builds-exact.png"><img src=".github/assets/screens/24-builds-exact.png" alt="Builds for an Expo Exact project"></a><br>
+      Builds for an Expo Exact project
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/25-new-build-swift.png"><img src=".github/assets/screens/25-new-build-swift.png" alt="New build for a Swift project"></a><br>
+      New build for a Swift project
+    </td>
+    <td width="33%" valign="top">
+      <a href=".github/assets/screens/26-runners-frameworks.png"><img src=".github/assets/screens/26-runners-frameworks.png" alt="What each runner can build"></a><br>
+      What each runner can build
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
       <a href=".github/assets/screens/20-agent-session.png"><img src=".github/assets/screens/20-agent-session.png" alt="Agent session and build provenance"></a><br>
       Agent session and build provenance
     </td>
@@ -103,8 +135,8 @@ npx shipdeck-cli --demo        # try it on the built-in demo project
 npm install -g shipdeck-cli    # or install the `shipdeck` command
 ```
 
-Then run `shipdeck` in your Expo project folder. On first run, ShipDeck offers to write a starter
-`shipdeck.json` or import your existing `eas.json`.
+Then run `shipdeck` in your project folder. On first run, ShipDeck shows the framework it detected
+and offers to write a starter `shipdeck.json` (for Expo, it can import your existing `eas.json`).
 
 ### From source
 
@@ -138,7 +170,7 @@ In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` 
 
 | Command | What it does |
 | --- | --- |
-| `shipdeck` | Open the terminal UI in an Expo project |
+| `shipdeck` | Open the terminal UI in an Expo, Expo Exact, Flutter, Swift or Kotlin project |
 | `shipdeck --demo` | Open the built-in demo |
 | `shipdeck --version` | Print the version |
 | `shipdeck --help` | Show available commands |
@@ -153,6 +185,8 @@ In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` 
 | `shipdeck credentials` | Store App Store Connect and Google Play keys; generate iOS signing; import a keystore |
 | `shipdeck devices` | List and register iOS devices for ad-hoc builds |
 | `shipdeck submit --build latest --to app-store\|play` | Upload a build to TestFlight / the App Store or Google Play |
+| `shipdeck submit --ipa <file> --to app-store` | Upload an `.ipa` built anywhere, through the App Store Connect API |
+| `shipdeck submit --aab <file> --to play` | Upload an `.aab` built anywhere to Google Play |
 | `shipdeck mcp` | MCP server for coding agents; store submits and production publishes wait for you |
 | `shipdeck agents` | Add, list or revoke agent tokens |
 | `shipdeck runners` | List and check ssh build machines |
@@ -169,7 +203,8 @@ shipdeck credentials asc-key --key-id ABC123DEFG --issuer-id <issuer-id> --p8 Au
 shipdeck credentials play-key --json-key play-service-account.json
 ```
 
-Simulator builds and OTA updates need no keys.
+Simulator builds and OTA updates need no keys. App Store uploads use Apple's build upload API
+with the same key, so they need neither Xcode nor Transporter and work from Linux too.
 
 ## How it works
 
@@ -188,7 +223,7 @@ Simulator builds and OTA updates need no keys.
 ## Configuration
 
 See the [configuration guide](docs/CONFIG.md) for all settings and a complete example for TestFlight
-and Google Play. Put `shipdeck.json` at the root of your Expo project. Profiles can inherit settings with
+and Google Play. Put `shipdeck.json` at the root of your project. Profiles can inherit settings with
 `extends`. Here, `preview` inherits the internal distribution setting from `development`.
 
 ```json
@@ -246,7 +281,7 @@ and managed credentials. [Expo local build docs](https://docs.expo.dev/build-ref
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for what's merged, what's planned for v0.1.0, and what comes later.
+See [ROADMAP.md](ROADMAP.md) for what's in each release and what comes in v0.3.0.
 
 ## Contributing
 
