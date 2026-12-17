@@ -658,7 +658,16 @@ export function startBuild({
           if (build.state === "running") log("err", "Could not save the Expo fingerprint baseline for OTA updates.")
         }
       }
-      if (build.state === "running") update({ state: "ok", progress: 100, finishedAt: now(), artifact, cache })
+      if (build.state === "running") {
+        update({
+          state: "ok",
+          progress: 100,
+          finishedAt: now(),
+          artifact,
+          cache,
+          xcodeVersion: os === "ios" ? xcodeVersion : undefined,
+        })
+      }
     } catch (error) {
       if (build.state !== "running") return build
       const name = build.steps[index]?.name ?? "Build"

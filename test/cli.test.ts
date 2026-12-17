@@ -11,6 +11,7 @@ import type { StoreFetch } from "../src/core/credentials/asc"
 import { openStore } from "../src/core/store"
 import { readBaseline } from "../src/core/updates/fingerprint"
 import { openUpdateStore } from "../src/core/updates/workflow"
+import { fakeAscUpload, ipaBytes, xmlPlist } from "./support/ipa"
 
 const cli = fileURLToPath(new URL("../src/cli/main.ts", import.meta.url))
 
@@ -335,8 +336,13 @@ test("store commands verify credentials, register a device, and record approved 
     let release: unknown
     let appleNotes: unknown
     let verified = false
+    const ipa = ipaBytes(xmlPlist("com.example.ios", "1.0", "9"))
+    const ascUpload = fakeAscUpload({ fileSize: ipa.length })
     const request: StoreFetch = async (url, init) => {
       const address = new URL(url)
+      if (address.hostname === "uploads.example.test" || address.pathname.startsWith("/v1/buildUpload")) {
+        return ascUpload.fetch(url, init)
+      }
       if (address.hostname === "api.appstoreconnect.apple.com") {
         expect(String(new Headers(init?.headers).get("Authorization")).startsWith("Bearer ey")).toBe(true)
         if (address.pathname === "/v1/apps") {
@@ -389,14 +395,6 @@ test("store commands verify credentials, register a device, and record approved 
       const code = await storeCommand(name, [...args, "--json"], root, {
         fetch: request,
         spawn(argv, options) {
-          if (argv[0] === "xcrun") {
-            expect(argv.slice(1, 3)).toEqual(["altool", "--upload-app"])
-            return {
-              exited: Promise.resolve(0),
-              stdout: new Blob(['{"delivery-uuid":"upload"}']).stream(),
-              stderr: new Blob().stream(),
-            }
-          }
           expect(argv[0]).toBe("keytool")
           expect(argv).not.toContain(set.SHIPDECK_KEYSTORE_PASSWORD)
           expect(options.env?.SHIPDECK_KEYTOOL_PASSWORD === set.SHIPDECK_KEYSTORE_PASSWORD).toBe(true)
@@ -480,18 +478,18 @@ test("store commands verify credentials, register a device, and record approved 
       expect(store.listSubmissions()).toMatchObject([
         { state: "ok", track: "production", by: { kind: "human", name: "you" } },
       ])
-      const ipa = join(root, "app.ipa")
-      await writeFile(ipa, "fake ipa")
+      const ipaPath = join(root, "app.ipa")
+      await writeFile(ipaPath, ipa)
       const appleBuild = store.insertBuild({
         ...buildRecord,
         steps: [],
-        artifact: ipa,
+        artifact: ipaPath,
         os: "ios",
         buildNumber: 9,
       })
       expect(
         await call("submit", "--build", "latest", "--to", "app-store", "--yes", "--notes", "notes.txt"),
-      ).toMatchObject({ code: 0, body: { buildId: appleBuild.id, track: "testflight" } })
+      ).toMatchObject({ code: 0, body: { buildId: appleBuild.id, track: "testflight", uploadId: "upload-id" } })
       expect(appleNotes).toMatchObject({
         data: {
           attributes: { whatsNew: "New features", locale: "en-US" },

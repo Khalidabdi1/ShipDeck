@@ -57,7 +57,15 @@ export async function submitBuild(options: SubmitOptions): Promise<Submission> {
   let detail: string
   try {
     if (options.target === "app-store") {
-      await uploadToAppStore({ ...options, ipa: artifact })
+      await uploadToAppStore({
+        ...options,
+        ipa: artifact,
+        xcodeVersion: build.xcodeVersion ?? options.xcodeVersion,
+        onUploadId(id) {
+          store.updateSubmission(submission.id, { uploadId: id })
+          options.onUploadId?.(id)
+        },
+      })
       detail = "Uploaded to App Store Connect for processing."
     } else {
       const { versionCode } = await uploadToPlay({ ...options, artifact })
@@ -68,7 +76,7 @@ export async function submitBuild(options: SubmitOptions): Promise<Submission> {
     store.updateSubmission(submission.id, { state: "failed", label: "upload failed", detail: "Store upload failed." })
     throw error
   }
-  if (options.target === "app-store" && options.notes && options.publishNotes) {
+  if (options.target === "app-store" && options.wait !== false && options.notes && options.publishNotes) {
     store.updateSubmission(submission.id, { label: "setting notes", detail })
     try {
       // Apple identifies the build after accepting its binary, so metadata is a separate operation.

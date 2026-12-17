@@ -13,6 +13,7 @@ import { openStore } from "../src/core/store"
 import { appStoreKeyScope } from "../src/core/submit/appstore"
 import { playKeyScope } from "../src/core/submit/play"
 import { openVault } from "../src/core/vault"
+import { fakeAscUpload, ipaBytes, xmlPlist } from "./support/ipa"
 
 const cli = fileURLToPath(new URL("../src/cli/main.ts", import.meta.url))
 let root: string
@@ -20,7 +21,7 @@ let home: string
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "shipdeck-submit-binary-"))
   home = join(root, "home")
-  writeFileSync(join(root, "Demo.ipa"), "fixture")
+  writeFileSync(join(root, "Demo.ipa"), ipaBytes(xmlPlist("org.demo.ios")))
   writeFileSync(join(root, "Demo.aab"), "fixture")
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
@@ -50,6 +51,9 @@ for (const args of [
   ["--aab", "Demo.aab", "--build", "latest", "--to", "play"],
   ["--ipa", "Demo.ipa", "--package", "org.demo", "--to", "app-store"],
   ["--aab", "Demo.aab", "--package", "../../demo", "--to", "play"],
+  ["--ipa", "Demo.ipa", "--to", "app-store", "--via", "other"],
+  ["--aab", "Demo.aab", "--to", "play", "--via", "api"],
+  ["--ipa", "Demo.ipa", "--to", "app-store", "--wait-timeout", "1801"],
 ]) {
   test(`rejects incompatible binary submission arguments ${args.join(" ")}`, async () => {
     expect((await submit([...args, "--yes"])).code).toBe(2)
@@ -62,7 +66,7 @@ test("validates the file, identifier, and approval for standalone submissions", 
     [["--ipa", "Demo.aab", "--to", "app-store", "--yes"], "requires a .ipa file"],
     [["--ipa", "directory.ipa", "--to", "app-store", "--yes"], "does not exist"],
     [["--aab", "missing.aab", "--to", "play", "--yes"], "does not exist"],
-    [["--ipa", "Demo.ipa", "--to", "app-store", "--yes"], "Specify --bundle-id"],
+    [["--ipa", "Demo.ipa", "--to", "app-store", "--bundle-id", "wrong.id", "--yes"], "does not match --bundle-id"],
     [["--aab", "Demo.aab", "--to", "play", "--yes"], "Specify --package"],
     [["--aab", "Demo.aab", "--to", "play", "--package", "org.demo"], "requires --yes"],
   ] as const) {
@@ -117,7 +121,7 @@ test("submits external binaries through the App Store and Play flows with human 
     expect(
       await storeCommand(
         "submit",
-        ["--ipa", "Demo.ipa", "--to", "app-store", "--bundle-id", "org.demo.ios", "--yes"],
+        ["--ipa", "Demo.ipa", "--to", "app-store", "--bundle-id", "org.demo.ios", "--via", "altool", "--yes"],
         root,
         {
           spawn(argv) {
@@ -132,6 +136,14 @@ test("submits external binaries through the App Store and Play flows with human 
       ),
     ).toBe(0)
 
+    const api = fakeAscUpload({ fileSize: Bun.file(join(root, "Demo.ipa")).size })
+    expect(
+      await storeCommand("submit", ["--ipa", "Demo.ipa", "--to", "app-store", "--no-wait", "--yes"], root, api),
+    ).toBe(0)
+    expect(api.calls[0]?.query.get("filter[bundleId]")).toBe("org.demo.ios")
+    expect(api.calls.at(-1)?.label).toBe("PATCH /v1/buildUploadFiles/file-id")
+    expect(output.mock.calls.at(-1)?.[0]).toBe("Submitted Demo.ipa to app-store. Upload ID: upload-id")
+
     // With no explicit package flag the CLI uses the nearest Kotlin project's applicationId.
     mkdirSync(join(root, "app"))
     writeFileSync(join(root, "settings.gradle.kts"), 'rootProject.name = "Demo"')
@@ -141,6 +153,7 @@ test("submits external binaries through the App Store and Play flows with human 
     try {
       expect(store.listSubmissions()).toMatchObject([
         { store: "play", state: "ok", by: { kind: "human" } },
+        { store: "app-store", state: "ok", by: { kind: "human" }, uploadId: "upload-id" },
         { store: "app-store", state: "ok", by: { kind: "human" } },
       ])
     } finally {
@@ -153,27 +166,4 @@ test("submits external binaries through the App Store and Play flows with human 
       else process.env[key] = value
     }
   }
-})
-
-test.skipIf(process.platform !== "darwin")("reads release notes version from the top-level app in an IPA", async () => {
-  const { readIpaVersion } = await import("../src/core/submit/ipa")
-  const app = join(root, "Payload", "Demo.app")
-  const extension = join(app, "PlugIns", "Share.appex")
-  mkdirSync(extension, { recursive: true })
-  const plist = (version: string, build: string) => `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string>
-<key>CFBundleVersion</key><string>${build}</string></dict></plist>`
-  writeFileSync(join(app, "Info.plist"), plist("1.2.3", "45.2"))
-  writeFileSync(join(extension, "Info.plist"), plist("8.9.0", "81"))
-  const artifact = join(root, "Versioned.ipa")
-  const zip = Bun.spawn(["zip", "-q", "-r", artifact, "Payload"], {
-    cwd: root,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-    timeout: 5_000,
-    killSignal: "SIGKILL",
-  })
-  expect(await zip.exited).toBe(0)
-  expect(await readIpaVersion(artifact)).toEqual({ version: "1.2.3", buildNumber: "45.2" })
 })

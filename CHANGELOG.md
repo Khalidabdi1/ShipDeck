@@ -4,6 +4,7 @@
 
 - Detect and build Expo Exact, Flutter, Swift, and Kotlin projects alongside Expo with the runner's installed toolchains.
 - Submit an existing IPA to App Store Connect or AAB to Google Play with the same human confirmation as a ShipDeck build.
+- Upload IPAs through the App Store Connect API by default without Xcode. Submissions show Apple's upload ID, support `--no-wait`, and can use `--via altool` on macOS.
 - Warn when an iOS store build falls below ShipDeck's configured Xcode requirement.
 
 ## [0.1.0] - 2026-12-08

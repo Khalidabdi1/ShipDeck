@@ -79,6 +79,10 @@ const migrations = [
     PRIMARY KEY (projectRoot, os, step)
   );
   `,
+  `
+  ALTER TABLE builds ADD COLUMN xcodeVersion TEXT;
+  ALTER TABLE submissions ADD COLUMN uploadId TEXT;
+  `,
 ]
 
 function migrate(db: Database): void {
@@ -284,6 +288,7 @@ function prepareStore(db: Database): Store {
       "finishedAt",
       "steps",
       "artifact",
+      "xcodeVersion",
       "cache",
       "triage",
     ],
@@ -294,7 +299,7 @@ function prepareStore(db: Database): Store {
     db,
     "submissions",
     "id",
-    ["buildId", "store", "track", "state", "label", "createdAt", "by"],
+    ["buildId", "store", "track", "state", "label", "createdAt", "by", "uploadId"],
     "createdAt DESC, id DESC",
     ["by"],
   )

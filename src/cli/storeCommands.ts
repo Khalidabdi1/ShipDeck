@@ -18,8 +18,9 @@ import { findProjectRoot, readProject } from "../core/project"
 import { STORE_LIMITS, storeLength } from "../core/releasenotes"
 import { openStore } from "../core/store"
 import { canSubmitBuild, submitBuild } from "../core/submit"
-import { appStoreKeyScope } from "../core/submit/appstore"
-import { readIpaVersion } from "../core/submit/ipa"
+import { type AppStoreTransport, appStoreKeyScope } from "../core/submit/appstore"
+import { maxUploadWaitMs } from "../core/submit/appstore-api"
+import { type IpaMetadata, readIpaMetadata } from "../core/submit/ipa"
 import { playKeyScope, playToken } from "../core/submit/play"
 import { openVault, type Vault } from "../core/vault"
 import { refuseAgent } from "./agentGuard"
@@ -35,8 +36,9 @@ export const STORE_USAGE = {
   ],
   devices: ["shipdeck devices [list] [--json]", "shipdeck devices add --name N --udid U [--json]"],
   submit: [
-    "shipdeck submit --build <id|latest> --to app-store|play [--track internal|alpha|beta|production] [--rollout 10] [--notes <file>] [--yes] [--json]",
-    "shipdeck submit --ipa <path> --to app-store [--bundle-id <id>] [--notes <file>] [--yes] [--json]",
+    "shipdeck submit --build <id|latest> --to app-store [--via api|altool] [--no-wait] [--wait-timeout <seconds>] [--notes <file>] [--yes] [--json]",
+    "shipdeck submit --ipa <path> --to app-store [--bundle-id <id>] [--via api|altool] [--no-wait] [--wait-timeout <seconds>] [--notes <file>] [--yes] [--json]",
+    "shipdeck submit --build <id|latest> --to play [--track internal|alpha|beta|production] [--rollout 10] [--notes <file>] [--yes] [--json]",
     "shipdeck submit --aab <path> --to play [--package <id>] [--track internal|alpha|beta|production] [--rollout 10] [--notes <file>] [--yes] [--json]",
   ],
 } as const
@@ -162,6 +164,9 @@ export async function submitProjectBuild({
   notes,
   approvedBy,
   binary,
+  via,
+  wait,
+  waitTimeoutMs,
   fetch: request,
   spawn,
 }: CommandTools & {
@@ -174,10 +179,14 @@ export async function submitProjectBuild({
   rollout?: number
   notes?: string
   approvedBy: Actor
-  binary?: { identifier: string; ipaVersion?: { version: string; buildNumber: string } }
+  binary?: { identifier: string; ipaMetadata?: IpaMetadata }
+  via?: AppStoreTransport
+  wait?: boolean
+  waitTimeoutMs?: number
 }) {
   if (!canSubmitBuild(build, target)) throw new Error("Select a successful build with a compatible store artifact.")
-  if (!build.artifact || !(await Bun.file(build.artifact).exists())) throw new Error("The build artifact is missing.")
+  const artifact = build.artifact
+  if (!artifact || !(await Bun.file(artifact).exists())) throw new Error("The build artifact is missing.")
   const config = root ? (await loadConfig(root)).config : defaultConfig()
   const maxNotes = target === "play" ? STORE_LIMITS.play : STORE_LIMITS.testflight
   if (notes !== undefined && storeLength(notes) > maxNotes) {
@@ -189,21 +198,28 @@ export async function submitProjectBuild({
   if (target === "app-store") {
     const key = storedAscKey(vault, config.submit)
     if (!key) throw new Error("Run shipdeck credentials asc-key --key-id K --issuer-id I --p8 <path> first.")
+    if (wait === false && notes) console.warn("Warning: TestFlight release notes are skipped with --no-wait.")
+    const metadata = binary?.ipaMetadata
     return submitBuild({
       ...common,
       target,
       track: "testflight",
       key,
       spawn,
+      fetch: request,
+      via,
+      wait,
+      waitTimeoutMs,
+      metadata,
       async publishNotes(text, uploadedAfter) {
         const p8 = await vault.getText(appStoreKeyScope, key.vaultEntry)
         const asc = ascClient({ key: { ...key, p8 }, fetch: request })
-        const bundleId = binary?.identifier ?? (root && (await readProject(root)).iosBundleId)
+        const { bundleId, version, buildNumber } = metadata ?? (await readIpaMetadata(artifact))
         await asc.setTestFlightNotes({
           appId: binary ? undefined : config.submit?.ios?.ascAppId,
           bundleId,
-          version: binary?.ipaVersion?.version ?? build.version,
-          buildNumber: binary?.ipaVersion?.buildNumber ?? build.buildNumber,
+          version,
+          buildNumber,
           notes: text,
           uploadedAfter,
         })
@@ -261,6 +277,9 @@ function parseStoreArgs(args: string[]) {
       aab: option,
       package: option,
       to: option,
+      via: option,
+      "no-wait": flag,
+      "wait-timeout": option,
       track: option,
       rollout: option,
       notes: option,
@@ -394,11 +413,20 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
     const idOption = binaryOption === "ipa" ? "bundle-id" : "package"
     const identifier = binaryOption && values[idOption]
     const rollout = values.rollout === undefined ? undefined : Number(values.rollout)
+    const via = values.via
+    const waitTimeoutMs = values["wait-timeout"] === undefined ? undefined : Number(values["wait-timeout"]) * 1000
     if (
       positionals.length ||
       !allowed(
         [binaryOption ?? "build", "to"],
-        ["track", "rollout", "notes", "yes", ...(binaryOption ? [idOption] : [])],
+        [
+          "track",
+          "rollout",
+          "notes",
+          "yes",
+          ...(target === "app-store" ? ["via", "no-wait", "wait-timeout"] : []),
+          ...(binaryOption ? [idOption] : []),
+        ],
       ) ||
       (target !== "app-store" && target !== "play") ||
       (binaryOption &&
@@ -408,6 +436,9 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
         buildId !== "latest" &&
         (!/^[1-9]\d*$/.test(buildId ?? "") || !Number.isSafeInteger(Number(buildId)))) ||
       (target === "app-store" && (values.track !== undefined || rollout !== undefined)) ||
+      (via !== undefined && via !== "api" && via !== "altool") ||
+      (waitTimeoutMs !== undefined &&
+        (!/^\d+$/.test(values["wait-timeout"] ?? "") || waitTimeoutMs <= 0 || waitTimeoutMs > maxUploadWaitMs)) ||
       (values.track !== undefined && !["internal", "alpha", "beta", "production"].includes(values.track)) ||
       (rollout !== undefined && (!/^\d+$/.test(values.rollout ?? "") || rollout <= 0 || rollout > 100))
     ) {
@@ -433,22 +464,26 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
         if (!statSync(artifact, { throwIfNoEntry: false })?.isFile()) {
           throw new Error(`The .${binaryOption} file does not exist: ${artifact}`)
         }
-        const project = !identifier && root ? await readProject(root) : undefined
-        const appId = identifier ?? (target === "app-store" ? project?.iosBundleId : project?.androidPackage)
-        if (!appId) throw new Error(`Specify --${idOption} or set it in the project before submitting.`)
+        const project = target === "play" && !identifier && root ? await readProject(root) : undefined
         label = basename(artifact)
         notes = values.notes === undefined ? undefined : await Bun.file(resolve(cwd, values.notes)).text()
         if (!(await approve(label, target, values.yes))) throw new Error("Store submission was declined.")
-        const ipaVersion = target === "app-store" && notes ? await readIpaVersion(artifact) : undefined
-        binary = { identifier: appId, ipaVersion }
+        const ipaMetadata = target === "app-store" ? await readIpaMetadata(artifact) : undefined
+        if (ipaMetadata && identifier && ipaMetadata.bundleId !== identifier) {
+          throw new Error("The IPA bundle ID does not match --bundle-id.")
+        }
+        const appId = ipaMetadata?.bundleId ?? identifier ?? project?.androidPackage
+        if (!appId) throw new Error(`Specify --${idOption} or set it in the project before submitting.`)
+        binary = { identifier: appId, ipaMetadata }
         // Submissions reference a build record. Record the imported artifact only after approval.
         build = store.insertBuild({
           os: target === "app-store" ? "ios" : "android",
           profile: "imported",
           runner: "local",
           by: humanApprover,
-          version: ipaVersion?.version ?? project?.version ?? "",
-          buildNumber: Number(ipaVersion?.buildNumber ?? project?.buildNumber ?? 0) || 0,
+          version: ipaMetadata?.version ?? project?.version ?? "",
+          buildNumber: Number(ipaMetadata?.buildNumber ?? project?.buildNumber ?? 0) || 0,
+          xcodeVersion: ipaMetadata?.xcodeVersion,
           commit: "",
           branch: "",
           createdAt: Date.now(),
@@ -484,8 +519,15 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
         notes,
         approvedBy: humanApprover,
         binary,
+        via,
+        wait: !values["no-wait"],
+        waitTimeoutMs,
       })
-      print(values.json, result, `Submitted ${label} to ${target}.`)
+      print(
+        values.json,
+        result,
+        `Submitted ${label} to ${target}.${result.uploadId ? ` Upload ID: ${result.uploadId}` : ""}`,
+      )
       return 0
     } finally {
       store.close()

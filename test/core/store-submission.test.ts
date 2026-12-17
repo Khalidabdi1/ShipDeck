@@ -207,7 +207,8 @@ test.each([false, true])("altool keeps the p8 private and removes it after uploa
     ipa: join(dir, "app.ipa"),
     key: appleKey,
     vault,
-    onProgress: (line) => progress.push(line),
+    via: "altool",
+    onAltoolProgress: (line) => progress.push(line),
     spawn(argv, options) {
       const keyDir = options.env?.API_PRIVATE_KEYS_DIR
       if (!keyDir) throw new Error("Missing key directory.")

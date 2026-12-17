@@ -54,6 +54,10 @@ export interface Project {
   gradle?: string
   /** Whether build numbers are bumped automatically */
   autoIncrement?: boolean
+  /** Native projects: the Xcode workspace or project file name, e.g. Pocketlog.xcworkspace */
+  xcodeContainer?: string
+  /** Native projects: the Xcode scheme ShipDeck builds */
+  scheme?: string
 }
 
 export interface Runner {
@@ -81,6 +85,10 @@ export interface Runner {
   jdkVendor?: string
   ndk?: string
   cocoapods?: string
+  /** Expo Exact CLI version, when `exact` is on PATH */
+  exact?: string
+  /** Flutter SDK version, when `flutter` is on PATH */
+  flutter?: string
   disk?: { usedBytes: number; totalBytes: number }
   lastBuildAt?: number
   /** Connection settings used by the build executor for a configured SSH runner. */
@@ -128,6 +136,8 @@ export interface Build {
   finishedAt?: number
   steps: BuildStep[]
   artifact?: string
+  /** Version reported by the Xcode toolchain that produced this build. */
+  xcodeVersion?: string
   cache?: { hits: number; total: number; savedMs: number }
   triage?: BuildTriage
   /** Display-only provenance. The signing label contains no key material. */
@@ -154,6 +164,8 @@ export interface Submission {
   by: Actor
   /** Artifact and store processing details shown below the submission. */
   detail?: string
+  /** Build upload ID assigned by App Store Connect. */
+  uploadId?: string
 }
 
 export interface Channel {

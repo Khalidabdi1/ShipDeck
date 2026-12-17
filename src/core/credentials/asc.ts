@@ -42,6 +42,21 @@ export type AscProfile = Resource<
   }
 }
 
+export interface AscUploadOperation {
+  method: string
+  url: string
+  offset: number
+  length: number
+  requestHeaders: { name: string; value: string }[]
+  expiration?: string
+}
+
+interface AscUploadState {
+  state: string
+  errors?: { description: string }[]
+  warnings?: { description: string }[]
+}
+
 export function ascToken({ keyId, issuerId, p8 }: AscKey): Promise<string> {
   const iat = Math.floor(Date.now() / 1000)
   return signJwt("ES256", p8, { iss: issuerId, iat, exp: iat + 20 * 60, aud: "appstoreconnect-v1" }, keyId)
@@ -64,6 +79,12 @@ export class AscError extends Error {
   }
 }
 
+export class AscRequestError extends Error {
+  constructor() {
+    super("App Store Connect request failed.")
+  }
+}
+
 function retryDelay(value: string | null): number {
   if (!value) return 1000
   const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
@@ -72,6 +93,12 @@ function retryDelay(value: string | null): number {
 
 const relation = (type: string, id: string) => ({ type, id })
 const resourcePath = (type: string, id: string) => `/v1/${type}/${encodeURIComponent(id)}`
+
+async function readData<T>(response: Response): Promise<T> {
+  const payload = (await response.json().catch(() => null)) as { data?: T } | null
+  if (payload?.data == null) throw new Error("App Store Connect returned an invalid response.")
+  return payload.data
+}
 
 export function ascClient({
   key,
@@ -90,7 +117,13 @@ export function ascClient({
     return cached.token
   }
 
-  async function send(path: string, method = "GET", body?: object): Promise<Response> {
+  function safeDiagnostic(value: string) {
+    return redact(value, key.p8, key.p8.replace(/-----[^\n]+-----|\s/g, ""))
+      .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[redacted]")
+      .replace(/(https?:\/\/[^\s"'<>?]+)\?[^\s"'<>]*/g, "$1?[redacted]")
+  }
+
+  async function send(path: string, method = "GET", body?: object, deadline?: AbortSignal): Promise<Response> {
     const url = new URL(path, origin)
     if (url.origin !== origin || url.username || url.password) throw new Error("Invalid App Store Connect URL.")
     let bearer = await token()
@@ -101,14 +134,14 @@ export function ascClient({
           headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
           body: body && JSON.stringify(body),
           redirect: "error",
-          signal: AbortSignal.timeout(60_000),
+          signal: deadline ? AbortSignal.any([deadline, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
         })
       } catch {
-        throw new Error("App Store Connect request failed.")
+        throw new AscRequestError()
       }
     }
     let response = await call()
-    if (response.status === 429) {
+    if (response.status === 429 && !deadline) {
       await response.body?.cancel()
       await sleep(retryDelay(response.headers.get("Retry-After")))
       bearer = await token()
@@ -118,7 +151,7 @@ export function ascClient({
       const payload = (await response.json().catch(() => null)) as {
         errors?: { title?: unknown; detail?: unknown }[]
       } | null
-      const safe = (value: unknown) => (typeof value === "string" ? redact(value, bearer, key.p8) : undefined)
+      const safe = (value: unknown) => (typeof value === "string" ? safeDiagnostic(redact(value, bearer)) : undefined)
       const errors = Array.isArray(payload?.errors)
         ? payload.errors.map((error) => ({ title: safe(error?.title), detail: safe(error?.detail) }))
         : []
@@ -143,7 +176,7 @@ export function ascClient({
 
   async function create<T>(type: string, attributes: object, relationships?: object): Promise<T> {
     const response = await send(`/v1/${type}`, "POST", { data: { type, attributes, relationships } })
-    return ((await response.json()) as { data: T }).data
+    return readData<T>(response)
   }
 
   async function setTestFlightNotes({
@@ -220,6 +253,45 @@ export function ascClient({
   }
 
   return {
+    async resolveUploadApp(bundleId: string): Promise<string> {
+      const query = new URLSearchParams({ "filter[bundleId]": bundleId, limit: "2" })
+      const data = await readData<{ id: string }[]>(await send(`/v1/apps?${query}`))
+      if (!Array.isArray(data)) throw new Error("App Store Connect returned an invalid app list.")
+      if (data.length === 0) throw new Error(`No App Store Connect app matches bundle ID ${bundleId}.`)
+      if (data.length !== 1) throw new Error(`Multiple App Store Connect apps match bundle ID ${bundleId}.`)
+      const id = data[0]?.id
+      if (typeof id !== "string" || !id) throw new Error("App Store Connect returned an app without an ID.")
+      return id
+    },
+    createBuildUpload: (appId: string, version: string, buildNumber: string) =>
+      create<{ id: string }>(
+        "buildUploads",
+        { cfBundleShortVersionString: version, cfBundleVersion: buildNumber, platform: "IOS" },
+        { app: { data: relation("apps", appId) } },
+      ),
+    createBuildUploadFile: (uploadId: string, fileName: string, fileSize: number) =>
+      create<Resource<"buildUploadFiles", { uploadOperations: AscUploadOperation[] }>>(
+        "buildUploadFiles",
+        { fileName, fileSize, uti: "com.apple.ipa", assetType: "ASSET" },
+        { buildUpload: { data: relation("buildUploads", uploadId) } },
+      ),
+    async commitBuildUploadFile(id: string, hash: string) {
+      const response = await send(resourcePath("buildUploadFiles", id), "PATCH", {
+        data: {
+          ...relation("buildUploadFiles", id),
+          attributes: { uploaded: true, sourceFileChecksums: { file: { hash, algorithm: "MD5" } } },
+        },
+      })
+      await response.body?.cancel().catch(() => {})
+    },
+    async getBuildUploadState(id: string, deadline: AbortSignal): Promise<AscUploadState> {
+      const response = await send(resourcePath("buildUploads", id), "GET", undefined, deadline)
+      const data = await readData<Resource<"buildUploads", { state?: AscUploadState }>>(response)
+      const state = data?.attributes?.state
+      if (typeof state?.state !== "string") throw new Error("App Store Connect returned no build upload state.")
+      return state
+    },
+    safeDiagnostic,
     listCertificates: () => list<AscCertificate>("certificates"),
     createCertificate: (csr: string, type: CertificateType) =>
       create<AscCertificate>("certificates", { csrContent: csr, certificateType: type }),

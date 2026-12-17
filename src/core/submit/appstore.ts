@@ -1,13 +1,80 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import type { AscKey } from "../credentials/asc"
+import { type AscKey, ascClient, type StoreFetch } from "../credentials/asc"
 import { type SigningSpawn, signingSpawn, startCommand } from "../credentials/command"
 import { redact } from "../credentials/jwt"
+import { xcodeRequirement } from "../frameworks/xcode"
 import type { Vault } from "../vault"
+import { BuildUploadsUnavailable, uploadViaApi } from "./appstore-api"
+import { type IpaMetadata, readIpaMetadata } from "./ipa"
 
 export const appStoreKeyScope = "app-store"
 export type AppStoreKey = Pick<AscKey, "keyId" | "issuerId"> & { vaultEntry?: string }
+export type AppStoreTransport = "api" | "altool"
+
+interface AppStoreOptions {
+  ipa: string
+  key: AppStoreKey
+  vault: Vault
+  via?: AppStoreTransport
+  metadata?: IpaMetadata
+  xcodeVersion?: string
+  wait?: boolean
+  waitTimeoutMs?: number
+  fetch?: StoreFetch
+  sleep?: (ms: number) => Promise<unknown>
+  onProgress?: (bytes: number, total: number) => void
+  onWarning?: (message: string) => void
+  onAltoolProgress?: (line: string) => void
+  onUploadId?: (id: string) => void
+  spawn?: SigningSpawn
+  platform?: NodeJS.Platform
+  which?: typeof Bun.which
+}
+
+export async function uploadToAppStore({
+  ipa,
+  key,
+  vault,
+  via = "api",
+  metadata,
+  xcodeVersion,
+  fetch: request = fetch,
+  onWarning = (message) => console.warn(`Warning: ${message}`),
+  onAltoolProgress,
+  spawn = signingSpawn,
+  platform = process.platform,
+  which = Bun.which,
+  ...options
+}: AppStoreOptions): Promise<{ uploadId?: string; deliveryId?: string; message?: string }> {
+  if (!/^[a-z\d]+$/i.test(key.keyId) || !/^[a-z\d-]+$/i.test(key.issuerId)) {
+    throw new Error("Invalid App Store Connect key ID or issuer ID.")
+  }
+  const filename = `AuthKey_${key.keyId}.p8`
+  const p8 = await vault.getText(appStoreKeyScope, key.vaultEntry ?? filename)
+  metadata ??= await readIpaMetadata(ipa).catch((error: unknown) => {
+    if (via !== "altool") throw error
+    return undefined
+  })
+  const version = xcodeVersion || metadata?.xcodeVersion
+  if (version) {
+    const requirement = xcodeRequirement(version)
+    if (!requirement.ok) onWarning(requirement.message)
+  }
+  const altool = () => uploadViaAltool(ipa, key, p8, filename, spawn, onAltoolProgress)
+  if (via === "altool") return altool()
+  if (!metadata) throw new Error("The IPA metadata is required for App Store Connect uploads.")
+  const asc = ascClient({ key: { ...key, p8 }, fetch: request, sleep: options.sleep })
+  try {
+    const uploadId = await uploadViaApi({ ...options, asc, ipa, metadata, request, onWarning })
+    return { uploadId }
+  } catch (error) {
+    if (!(error instanceof BuildUploadsUnavailable)) throw error
+    if (platform !== "darwin" || !which("xcrun")) throw error.response
+    return altool()
+  }
+}
 
 interface AltoolResult {
   "product-errors"?: {
@@ -51,24 +118,14 @@ async function readOutput(stream: ReadableStream<Uint8Array>, progress?: (line: 
 }
 
 /** altool searches API_PRIVATE_KEYS_DIR for AuthKey_<id>.p8 on Xcode 26. */
-export async function uploadToAppStore({
-  ipa,
-  key,
-  vault,
-  onProgress,
-  spawn = signingSpawn,
-}: {
-  ipa: string
-  key: AppStoreKey
-  vault: Vault
-  onProgress?: (line: string) => void
-  spawn?: SigningSpawn
-}): Promise<{ deliveryId?: string; message?: string }> {
-  if (!/^[a-z\d]+$/i.test(key.keyId) || !/^[a-z\d-]+$/i.test(key.issuerId)) {
-    throw new Error("Invalid App Store Connect key ID or issuer ID.")
-  }
-  const filename = `AuthKey_${key.keyId}.p8`
-  const p8 = await vault.getText(appStoreKeyScope, key.vaultEntry ?? filename)
+async function uploadViaAltool(
+  ipa: string,
+  key: AppStoreKey,
+  p8: string,
+  filename: string,
+  spawn: SigningSpawn,
+  onProgress?: (line: string) => void,
+): Promise<{ deliveryId?: string; message?: string }> {
   const dir = mkdtempSync(join(tmpdir(), "shipdeck-altool-"))
   try {
     writeFileSync(join(dir, filename), p8, { mode: 0o600, flag: "wx" })
