@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Detect and build Expo Exact, Flutter, Swift, and Kotlin projects alongside Expo with the runner's installed toolchains.
+- Submit an existing IPA to App Store Connect or AAB to Google Play with the same human confirmation as a ShipDeck build.
+- Warn when an iOS store build falls below ShipDeck's configured Xcode requirement.
+
 ## [0.1.0] - 2026-12-08
 
 The first release: build, sign, submit and ship OTA updates for Expo apps from your terminal, with no account and no server.

@@ -41,6 +41,23 @@ const passedList = (ctx: TriageContext, key: "jdk" | "xcode", value: string | un
  */
 export const RULES: Rule[] = [
   {
+    id: "framework-cli-missing",
+    pattern: /\b(exact|flutter): command not found|\b(Flutter) SDK not found/i,
+    explain({ groups }) {
+      const tool = groups[0] || "flutter"
+      const url =
+        tool.toLowerCase() === "exact"
+          ? "https://github.com/expo/exact"
+          : "https://docs.flutter.dev/get-started/install"
+      return {
+        summary: `${tool} missing`,
+        title: `The ${tool} toolchain is unavailable`,
+        cause: `The runner could not find ${tool}.`,
+        fix: `Get the toolchain from ${url} and add it to PATH on the runner.`,
+      }
+    },
+  },
+  {
     id: "jdk-class-version",
     os: "android",
     pattern: /Unsupported class file major version (\d+)/,
@@ -221,7 +238,8 @@ export const RULES: Rule[] = [
   },
 ]
 
-const GENERIC_ERROR = /^(?:e: |error: |FAILURE: |\*\* (?:ARCHIVE|BUILD) FAILED \*\*|❌ )/
+const GENERIC_ERROR =
+  /^(?:e: |error: |FAILURE: |\*\* (?:ARCHIVE|BUILD) FAILED \*\*|❌ |(?=Gradle task assembleRelease failed\b))/
 
 /**
  * Read a failed build's log and explain the first known problem. Falls back to

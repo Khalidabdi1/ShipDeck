@@ -1,9 +1,10 @@
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { join, resolve, sep } from "node:path"
+import { mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { basename, join, resolve, sep } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { Writable } from "node:stream"
 import { parseArgs } from "node:util"
 import { buildDirectory } from "../core/build/plan"
+import { defaultConfig } from "../core/config"
 import { playKeyName, signingMetadata, storedAscKey } from "../core/credentials/accounts"
 import { exportKeystore, importKeystore } from "../core/credentials/android"
 import { ascClient, ascToken, type StoreFetch } from "../core/credentials/asc"
@@ -18,6 +19,7 @@ import { STORE_LIMITS, storeLength } from "../core/releasenotes"
 import { openStore } from "../core/store"
 import { canSubmitBuild, submitBuild } from "../core/submit"
 import { appStoreKeyScope } from "../core/submit/appstore"
+import { readIpaVersion } from "../core/submit/ipa"
 import { playKeyScope, playToken } from "../core/submit/play"
 import { openVault, type Vault } from "../core/vault"
 import { refuseAgent } from "./agentGuard"
@@ -34,6 +36,8 @@ export const STORE_USAGE = {
   devices: ["shipdeck devices [list] [--json]", "shipdeck devices add --name N --udid U [--json]"],
   submit: [
     "shipdeck submit --build <id|latest> --to app-store|play [--track internal|alpha|beta|production] [--rollout 10] [--notes <file>] [--yes] [--json]",
+    "shipdeck submit --ipa <path> --to app-store [--bundle-id <id>] [--notes <file>] [--yes] [--json]",
+    "shipdeck submit --aab <path> --to play [--package <id>] [--track internal|alpha|beta|production] [--rollout 10] [--notes <file>] [--yes] [--json]",
   ],
 } as const
 
@@ -157,10 +161,11 @@ export async function submitProjectBuild({
   rollout,
   notes,
   approvedBy,
+  binary,
   fetch: request,
   spawn,
 }: CommandTools & {
-  root: string
+  root?: string
   vault: Vault
   store: Parameters<typeof submitBuild>[0]["store"]
   build: Build
@@ -169,15 +174,16 @@ export async function submitProjectBuild({
   rollout?: number
   notes?: string
   approvedBy: Actor
+  binary?: { identifier: string; ipaVersion?: { version: string; buildNumber: string } }
 }) {
   if (!canSubmitBuild(build, target)) throw new Error("Select a successful build with a compatible store artifact.")
   if (!build.artifact || !(await Bun.file(build.artifact).exists())) throw new Error("The build artifact is missing.")
-  const { config } = await loadConfig(root)
+  const config = root ? (await loadConfig(root)).config : defaultConfig()
   const maxNotes = target === "play" ? STORE_LIMITS.play : STORE_LIMITS.testflight
   if (notes !== undefined && storeLength(notes) > maxNotes) {
     throw new Error(`Release notes for ${target} must be at most ${maxNotes} characters.`)
   }
-  const generated = notes === undefined ? (await releaseNotes(root))?.text : undefined
+  const generated = notes === undefined && root && !binary ? (await releaseNotes(root))?.text : undefined
   const defaultNotes = generated && [...generated].slice(0, maxNotes).join("")
   const common = { build, store, vault, approvedBy, notes: notes ?? defaultNotes }
   if (target === "app-store") {
@@ -192,12 +198,12 @@ export async function submitProjectBuild({
       async publishNotes(text, uploadedAfter) {
         const p8 = await vault.getText(appStoreKeyScope, key.vaultEntry)
         const asc = ascClient({ key: { ...key, p8 }, fetch: request })
-        const project = await readProject(root)
+        const bundleId = binary?.identifier ?? (root && (await readProject(root)).iosBundleId)
         await asc.setTestFlightNotes({
-          appId: config.submit?.ios?.ascAppId,
-          bundleId: project.iosBundleId,
-          version: build.version,
-          buildNumber: build.buildNumber,
+          appId: binary ? undefined : config.submit?.ios?.ascAppId,
+          bundleId,
+          version: binary?.ipaVersion?.version ?? build.version,
+          buildNumber: binary?.ipaVersion?.buildNumber ?? build.buildNumber,
           notes: text,
           uploadedAfter,
         })
@@ -207,7 +213,7 @@ export async function submitProjectBuild({
   if (!vault.has(playKeyScope, playKeyName)) {
     throw new Error("Run shipdeck credentials play-key --json-key <path> first.")
   }
-  const { androidPackage } = await readProject(root)
+  const androidPackage = binary?.identifier ?? (root && (await readProject(root)).androidPackage)
   if (!androidPackage) throw new Error("Set expo.android.package before submitting to Google Play.")
   return submitBuild({
     ...common,
@@ -219,12 +225,12 @@ export async function submitProjectBuild({
   })
 }
 
-async function approve(build: Build, target: Target, yes?: boolean): Promise<boolean> {
+async function approve(label: string, target: Target, yes?: boolean): Promise<boolean> {
   if (yes) return true
   if (!process.stdin.isTTY) return false
   const prompt = createInterface({ input: process.stdin, output: process.stderr })
   try {
-    return /^y(es)?$/i.test((await prompt.question(`Upload build #${build.id} to ${target}? [y/N] `)).trim())
+    return /^y(es)?$/i.test((await prompt.question(`Upload ${label} to ${target}? [y/N] `)).trim())
   } finally {
     prompt.close()
   }
@@ -251,6 +257,9 @@ function parseStoreArgs(args: string[]) {
       name: option,
       udid: option,
       build: option,
+      ipa: option,
+      aab: option,
+      package: option,
       to: option,
       track: option,
       rollout: option,
@@ -380,12 +389,24 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
 
     const target = values.to
     const buildId = values.build
+    const binaryOption = values.ipa !== undefined ? "ipa" : values.aab !== undefined ? "aab" : undefined
+    const artifactPath = binaryOption && values[binaryOption]
+    const idOption = binaryOption === "ipa" ? "bundle-id" : "package"
+    const identifier = binaryOption && values[idOption]
     const rollout = values.rollout === undefined ? undefined : Number(values.rollout)
     if (
       positionals.length ||
-      !allowed(["build", "to"], ["track", "rollout", "notes", "yes"]) ||
+      !allowed(
+        [binaryOption ?? "build", "to"],
+        ["track", "rollout", "notes", "yes", ...(binaryOption ? [idOption] : [])],
+      ) ||
       (target !== "app-store" && target !== "play") ||
-      (buildId !== "latest" && (!/^[1-9]\d*$/.test(buildId ?? "") || !Number.isSafeInteger(Number(buildId)))) ||
+      (binaryOption &&
+        (target !== (binaryOption === "ipa" ? "app-store" : "play") ||
+          (identifier !== undefined && !/^[a-z\d][a-z\d._-]*$/i.test(identifier)))) ||
+      (!binaryOption &&
+        buildId !== "latest" &&
+        (!/^[1-9]\d*$/.test(buildId ?? "") || !Number.isSafeInteger(Number(buildId)))) ||
       (target === "app-store" && (values.track !== undefined || rollout !== undefined)) ||
       (values.track !== undefined && !["internal", "alpha", "beta", "production"].includes(values.track)) ||
       (rollout !== undefined && (!/^\d+$/.test(values.rollout ?? "") || rollout <= 0 || rollout > 100))
@@ -393,23 +414,64 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
       return usage(command, true)
     }
     const root = findProjectRoot(cwd)
-    if (!root) throw new Error(`No Expo project found from ${cwd}.`)
+    if (!root && !binaryOption) throw new Error(`No Expo project found from ${cwd}.`)
     refuseAgent("Store submission")
     if (!process.stdin.isTTY && !values.yes) throw new Error("Store submission requires --yes without a terminal.")
+
     const store = openStore()
     try {
-      const canonical = realpathSync(root)
-      const build = store
-        .listBuilds(-1)
-        .find(
-          (entry) =>
-            buildBelongsToProject(entry, canonical) &&
-            (buildId === "latest" ? canSubmitBuild(entry, target) : entry.id === Number(buildId)),
-        )
-      if (!build || !canSubmitBuild(build, target))
-        throw new Error("No matching successful build for this project and store.")
-      const notes = values.notes === undefined ? undefined : await Bun.file(resolve(cwd, values.notes)).text()
-      if (!(await approve(build, target, values.yes))) throw new Error("Store submission was declined.")
+      const canonical = root && realpathSync(root)
+      let build: Build
+      let binary: Parameters<typeof submitProjectBuild>[0]["binary"]
+      let notes: string | undefined
+      let label: string
+      if (binaryOption && artifactPath) {
+        const artifact = resolve(cwd, artifactPath)
+        if (!artifact.toLowerCase().endsWith(`.${binaryOption}`)) {
+          throw new Error(`--${binaryOption} requires a .${binaryOption} file.`)
+        }
+        if (!statSync(artifact, { throwIfNoEntry: false })?.isFile()) {
+          throw new Error(`The .${binaryOption} file does not exist: ${artifact}`)
+        }
+        const project = !identifier && root ? await readProject(root) : undefined
+        const appId = identifier ?? (target === "app-store" ? project?.iosBundleId : project?.androidPackage)
+        if (!appId) throw new Error(`Specify --${idOption} or set it in the project before submitting.`)
+        label = basename(artifact)
+        notes = values.notes === undefined ? undefined : await Bun.file(resolve(cwd, values.notes)).text()
+        if (!(await approve(label, target, values.yes))) throw new Error("Store submission was declined.")
+        const ipaVersion = target === "app-store" && notes ? await readIpaVersion(artifact) : undefined
+        binary = { identifier: appId, ipaVersion }
+        // Submissions reference a build record. Record the imported artifact only after approval.
+        build = store.insertBuild({
+          os: target === "app-store" ? "ios" : "android",
+          profile: "imported",
+          runner: "local",
+          by: humanApprover,
+          version: ipaVersion?.version ?? project?.version ?? "",
+          buildNumber: Number(ipaVersion?.buildNumber ?? project?.buildNumber ?? 0) || 0,
+          commit: "",
+          branch: "",
+          createdAt: Date.now(),
+          state: "ok",
+          steps: [],
+          artifact,
+        })
+      } else {
+        const existing = store
+          .listBuilds(-1)
+          .find(
+            (entry) =>
+              canonical &&
+              buildBelongsToProject(entry, canonical) &&
+              (buildId === "latest" ? canSubmitBuild(entry, target) : entry.id === Number(buildId)),
+          )
+        if (!existing || !canSubmitBuild(existing, target))
+          throw new Error("No matching successful build for this project and store.")
+        build = existing
+        label = `build #${build.id}`
+        notes = values.notes === undefined ? undefined : await Bun.file(resolve(cwd, values.notes)).text()
+        if (!(await approve(label, target, values.yes))) throw new Error("Store submission was declined.")
+      }
       const result = await submitProjectBuild({
         ...tools,
         root,
@@ -421,8 +483,9 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
         rollout,
         notes,
         approvedBy: humanApprover,
+        binary,
       })
-      print(values.json, result, `Submitted build #${build.id} to ${target}.`)
+      print(values.json, result, `Submitted ${label} to ${target}.`)
       return 0
     } finally {
       store.close()

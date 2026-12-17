@@ -166,8 +166,13 @@ const excludes = [
   ".env",
   ".env.*",
 ]
-function syncArgs(runner: SshRunnerConfig, path: string) {
-  return rsync(runner, ["--delete", ...excludes.flatMap((pattern) => ["--exclude", pattern])], `${path}/`, "./")
+function syncArgs(runner: SshRunnerConfig, path: string, extraExcludes: string[] = []) {
+  return rsync(
+    runner,
+    ["--delete", ...[...excludes, ...extraExcludes].flatMap((pattern) => ["--exclude", pattern])],
+    `${path}/`,
+    "./",
+  )
 }
 
 /** Mirror a project into a dedicated directory. Preserve excluded directories on the destination. */
@@ -187,6 +192,8 @@ function discard() {
 /** The rsync mirror excludes node_modules, so plan an install even when the local tree has Expo. */
 export function planSshBuild(options: BuildPlanOptions): PlannedStep[] {
   const steps = planBuild({ ...options, cache: { enabled: false } })
+  if (options.project.framework && options.project.framework !== "expo")
+    return steps.map((step) => (step.name === "Exact" ? { ...step, argv: ["exact", ...step.argv.slice(1)] } : step))
   if (steps[0]?.name === "Install dependencies") return steps
   const has = (lock: string) => existsSync(join(options.root, lock))
   const argv =
@@ -208,7 +215,8 @@ export function createSshBuildSpawn(
     artifactDir,
     env = {},
     spawn = bunSpawn,
-  }: { artifactDir?: string; env?: Record<string, string>; spawn?: BuildSpawn } = {},
+    extraExcludes,
+  }: { artifactDir?: string; env?: Record<string, string>; spawn?: BuildSpawn; extraExcludes?: string[] } = {},
 ) {
   root = resolve(root)
   const path = posix.join(workdir(runner), `.shipdeck-job-${randomUUID()}`)
@@ -229,7 +237,7 @@ export function createSshBuildSpawn(
     const value = word.slice(prefix.length)
     if (value === root || value.startsWith(root + sep)) {
       const subpath = localRelative(value).replace(
-        /(node_modules\/\.bin\/expo)\.cmd$|(^android\/gradlew)\.bat$/,
+        /(node_modules\/\.bin\/expo)\.cmd$|(^android\/gradlew|^gradlew)\.bat$/,
         "$1$2",
       )
       return `${quotePosix(prefix)}"$work"/${quotePosix(subpath)}`
@@ -239,7 +247,8 @@ export function createSshBuildSpawn(
 
   function artifactGlob(step: PlannedStep): string | undefined {
     if (!step.artifactGlob) return
-    const glob = step.name === "Build" ? `${step.artifactGlob}.zip` : step.artifactGlob
+    const glob =
+      step.name === "Build" ? `${step.artifactGlob}.zip` : step.artifactGlob.replace("{ipa,app}", "{ipa,app.zip}")
     return artifactDir ? join(artifactDir, basename(glob)) : glob
   }
 
@@ -247,10 +256,22 @@ export function createSshBuildSpawn(
     argv: string[],
     options: Parameters<BuildSpawn>[1],
     step?: PlannedStep,
-    { androidVersionCode, exportMethod }: { androidVersionCode?: number; exportMethod?: string } = {},
+    {
+      androidVersionCode,
+      exportMethod,
+      kotlin,
+      androidSdk,
+      java,
+    }: {
+      androidVersionCode?: number
+      exportMethod?: string
+      kotlin?: boolean
+      androidSdk?: boolean
+      java?: boolean
+    } = {},
   ): ReturnType<BuildSpawn> {
     const dir = localRelative(options.cwd)
-    const exportAt = argv.indexOf("-exportOptionsPlist")
+    const exportAt = argv.findIndex((arg) => arg === "-exportOptionsPlist" || arg === "--export-options-plist")
     const plist = exportAt < 0 ? undefined : argv[exportAt + 1]
     const exportPath = plist && localRelative(plist)
     const exportSettings =
@@ -266,14 +287,32 @@ export function createSshBuildSpawn(
       if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) throw new Error("Invalid remote build environment name.")
       return quotePosix(`${key}=${value}`)
     })
+    const patchPattern = kotlin
+      ? String.raw`s/^\([[:space:]]*versionCode[[:space:]=()]*\)[0-9][0-9]*/\1${androidVersionCode}/`
+      : String.raw`s/^\([[:space:]]*versionCode[[:space:]]*\)[0-9][0-9]*/\1${androidVersionCode}/`
     const patch =
       androidVersionCode === undefined
         ? ""
-        : `sed -e ${quotePosix(String.raw`s/^\([[:space:]]*versionCode[[:space:]]*\)[0-9][0-9]*/\1${androidVersionCode}/`)} app/build.gradle > app/build.gradle.shipdeck && mv app/build.gradle.shipdeck app/build.gradle || exit 1; `
-    const invoke = ["env", ...envArgs, ...argv.map(remoteWord)].join(" ")
-    // Package on the Mac so a client on Linux can retrieve a simulator build with symlinks intact.
+        : (kotlin
+            ? 'gradle=app/build.gradle; if [ ! -f "$gradle" ]; then gradle=app/build.gradle.kts; fi; '
+            : "gradle=app/build.gradle; ") +
+          `sed -e ${quotePosix(patchPattern)} "$gradle" > "$gradle.shipdeck" && mv "$gradle.shipdeck" "$gradle" || exit 1; `
+    const sdkCheck = String.raw`sdk=$(sed -n 's/^[[:space:]]*sdk\.dir[[:space:]]*=[[:space:]]*//p' local.properties 2>/dev/null | head -n 1)
+    if [ -z "$sdk" ]; then
+      sdk=$(sed -n 's/^[[:space:]]*sdk\.dir[[:space:]]*=[[:space:]]*//p' android/local.properties 2>/dev/null | head -n 1)
+      case "$sdk" in ""|/*) ;; *) sdk="android/$sdk" ;; esac
+    fi
+    for candidate in "$sdk" "$ANDROID_HOME" "$ANDROID_SDK_ROOT" "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+      if [ -n "$candidate" ] && { [ -d "$candidate/platforms" ] || [ -d "$candidate/platform-tools" ] ||
+        [ -d "$candidate/cmdline-tools" ] || [ -d "$candidate/build-tools" ]; }; then exit 0; fi
+    done
+    exit 1`
+    const commandWords = java ? [`"\${JAVA_HOME:+$JAVA_HOME/bin/}java"`, "-version"] : argv.map(remoteWord)
+    const invoke = ["env", ...envArgs, ...commandWords].join(" ")
+    const invokeWithEnvironment = java || androidSdk ? `export ${envArgs.join(" ")}; ` : ""
+    // Package on the Mac so clients can retrieve simulator bundles with symlinks intact.
     const packageApp =
-      step?.name === "Build" && artifact
+      artifact && (step?.name === "Build" || artifact.endsWith("{ipa,app}"))
         ? `${invoke} && for app in "$work"/${quotePosix(posix.dirname(artifact))}/*.app; do
           if [ -d "$app" ]; then ditto -c -k --keepParent "$app" "$app.zip" || exit 1; fi
         done`
@@ -283,7 +322,8 @@ export function createSshBuildSpawn(
       (step?.name === "Pods" ? "if [ ! -f Podfile ]; then exit 0; fi; " : "") +
       patch +
       exportSettings +
-      `(${packageApp}) & child=$!; printf '%s\\n' "$child" > ${pidFile}; wait "$child"; result=$?; rm -f ${pidFile}; exit "$result"`
+      invokeWithEnvironment +
+      `(${androidSdk ? sdkCheck : packageApp}) & child=$!; printf '%s\\n' "$child" > ${pidFile}; wait "$child"; result=$?; rm -f ${pidFile}; exit "$result"`
     const out = new TransformStream<Uint8Array>()
     const err = new TransformStream<Uint8Array>()
     let running: ReturnType<BuildSpawn> | undefined
@@ -343,7 +383,7 @@ export function createSshBuildSpawn(
           started = true
           const mkdir = await run(ssh(runner, `umask 077; mkdir -p -- ${base}`), 20_000)
           if (mkdir) return mkdir
-          const sync = await run(syncArgs(runner, path), 15 * minute)
+          const sync = await run(syncArgs(runner, path, extraExcludes), 15 * minute)
           if (sync) return sync
           synced = true
         }
@@ -354,10 +394,12 @@ export function createSshBuildSpawn(
         const localDir = dirname(localArtifact)
         mkdirSync(localDir, { recursive: true })
         const pattern = basename(localArtifact)
+        const alternatives = /^(.*)\{([^{}]+)\}$/.exec(pattern)
+        const includes = alternatives?.[2]?.split(",").map((end) => `${alternatives[1]}${end}`) ?? [pattern]
         return await run(
           rsync(
             runner,
-            ["--include", `/${pattern}`, "--exclude", "*"],
+            [...includes.flatMap((include) => ["--include", `/${include}`]), "--exclude", "*"],
             `${path}/${posix.dirname(artifact)}/`,
             `${localDir}${sep}`,
             true,
@@ -378,7 +420,25 @@ export function createSshBuildSpawn(
   const buildSpawn: BuildSpawn = (argv, options) => launch(argv, options)
   return Object.assign(buildSpawn, {
     artifactGlob,
-    spawnStep(step: PlannedStep, settings?: { androidVersionCode?: number; exportMethod?: string }) {
+    async probeTool(argv: string[], cwd: string, androidSdk = false) {
+      const base = {
+        cwd,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+        killSignal: "SIGKILL",
+      } as const
+      const child = launch(argv, base, undefined, { androidSdk, java: argv[0] === "java" })
+      const [out, , code] = await Promise.all([
+        new Response(child.stdout).text(),
+        child.stderr.pipeTo(discard()),
+        child.exited,
+      ])
+      if (code !== 0) throw new Error("SSH toolchain probe failed.")
+      return out.trim()
+    },
+    spawnStep(step: PlannedStep, settings?: { androidVersionCode?: number; exportMethod?: string; kotlin?: boolean }) {
       return launch(
         step.argv,
         {

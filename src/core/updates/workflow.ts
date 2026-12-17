@@ -4,7 +4,8 @@ import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { resolveProfile, type ShipdeckConfig } from "../config"
-import type { Actor, BlockedPublish, Os, Update } from "../model"
+import { detectFramework } from "../frameworks/detect"
+import { type Actor, type BlockedPublish, frameworkSupportsUpdates, type Os, type Update } from "../model"
 import { notify, notifyTargets } from "../notify"
 import { vaultDir } from "../paths"
 import { expoExecutable, readExpoConfig } from "../project"
@@ -83,6 +84,8 @@ export async function publishProjectUpdate({
   message?: string
   platform?: Os | "all"
 }): Promise<PublishResult> {
+  if (!frameworkSupportsUpdates(config.framework ?? detectFramework(root)))
+    throw new Error("ShipDeck OTA updates require an Expo project.")
   if (!updateChannel.test(channel)) throw new Error("Invalid update channel")
   if (!config.updates) throw new Error("Updates storage is not configured in shipdeck.json")
   const platforms: Os[] = platform === "all" ? ["ios", "android"] : [platform]

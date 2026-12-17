@@ -6,6 +6,28 @@
 import type { Commit } from "./releasenotes"
 
 export type Os = "ios" | "android"
+export type Framework = "expo" | "exact" | "flutter" | "swift" | "kotlin"
+
+export const frameworkLabels: Record<Framework, string> = {
+  expo: "Expo",
+  exact: "Expo Exact",
+  flutter: "Flutter",
+  swift: "Swift",
+  kotlin: "Kotlin",
+}
+export const frameworkPlatforms: Record<Framework, Os[]> = {
+  expo: ["ios", "android"],
+  exact: ["ios", "android"],
+  flutter: ["ios", "android"],
+  swift: ["ios"],
+  kotlin: ["android"],
+}
+
+/** Projects stored before framework detection are Expo projects. */
+export function frameworkSupportsUpdates(framework: Framework = "expo"): boolean {
+  return framework === "expo"
+}
+
 export type BuildState = "queued" | "running" | "ok" | "failed" | "canceled"
 export type ActorKind = "human" | "agent" | "ci"
 
@@ -15,6 +37,7 @@ export interface Actor {
 }
 
 export interface Project {
+  framework?: Framework
   name: string
   /** Absolute path to the project root */
   root: string

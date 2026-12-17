@@ -1,10 +1,14 @@
-import { existsSync, statSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { z } from "zod"
+import { detectFramework, legacyExpoProject } from "./frameworks/detect"
+import { buildNumber, displayPath } from "./frameworks/metadata"
+import { readFrameworkProject } from "./frameworks/read"
 import type { Project } from "./model"
 
-const appFiles = ["app.json", "app.config.js", "app.config.ts", "app.config.mjs"]
+export { projectConfigFile } from "./frameworks/detect"
+
 const text = z.string().min(1).optional().catch(undefined)
 const appSchema = z.object({
   name: text,
@@ -27,19 +31,11 @@ const packageSchema = z.object({
   devDependencies: z.object({ expo: text }).optional().catch(undefined),
 })
 
-function isFile(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
-}
-
-export function projectConfigFile(root: string): string | undefined {
-  return appFiles.find((name) => isFile(join(root, name)))
-}
-
-/** Find the nearest ancestor with a package.json and an Expo app configuration file. */
+/** Find the nearest supported project, including older static Expo projects. */
 export function findProjectRoot(cwd: string): string | undefined {
   let dir = resolve(cwd)
   while (true) {
-    if (isFile(join(dir, "package.json")) && projectConfigFile(dir)) return dir
+    if (detectFramework(dir) || legacyExpoProject(dir)) return dir
     const parent = dirname(dir)
     if (parent === dir) return undefined
     dir = parent
@@ -48,20 +44,6 @@ export function findProjectRoot(cwd: string): string | undefined {
 
 function expoMajor(version: string | undefined): string | undefined {
   return version?.match(/^[~^<>= v]*(\d+)(?=\.|\s|$)/)?.[1]
-}
-
-function displayPath(root: string, slug: string | undefined, home: string): string {
-  if (root === home) return "~"
-  const path = slug ? join(dirname(root), slug) : root
-  const fromHome = relative(home, path)
-  if (fromHome === ".." || fromHome.startsWith(`..${sep}`) || isAbsolute(fromHome)) return path
-  return fromHome ? `~${sep}${fromHome}` : "~"
-}
-
-function buildNumber(value: string | number | undefined): number | undefined {
-  if (typeof value === "string" && !/^\d+$/.test(value.trim())) return undefined
-  const num = Number(value)
-  return Number.isSafeInteger(num) && num > 0 ? num : undefined
 }
 
 /** Assemble project metadata from already loaded Expo configuration and package JSON. */
@@ -111,17 +93,19 @@ export async function readExpoConfig(root: string, env?: Record<string, string |
   return JSON.parse(stdout)
 }
 
-/** Read public Expo project metadata, falling back to a static app.json. */
+/** Read the detected framework, using a static app.json when Expo config cannot run. */
 export async function readProject(
   root: string,
   readAppConfig: (root: string) => unknown | Promise<unknown> = readExpoConfig,
 ): Promise<Project> {
+  const framework = detectFramework(root) ?? "expo"
+  if (framework !== "expo") return readFrameworkProject(root, framework, homedir())
   const pkgJson: unknown = await Bun.file(join(root, "package.json")).json()
   try {
-    return projectFromConfig(root, await readAppConfig(root), pkgJson, homedir())
+    return { ...projectFromConfig(root, await readAppConfig(root), pkgJson, homedir()), framework }
   } catch (cause) {
     const path = join(root, "app.json")
     if (!existsSync(path)) throw new Error(`Could not read Expo configuration in ${root}`, { cause })
-    return projectFromConfig(root, await Bun.file(path).json(), pkgJson, homedir())
+    return { ...projectFromConfig(root, await Bun.file(path).json(), pkgJson, homedir()), framework }
   }
 }

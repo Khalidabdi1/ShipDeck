@@ -157,7 +157,7 @@ export function ascClient({
     appId?: string
     bundleId?: string
     version: string
-    buildNumber: number
+    buildNumber: string | number
     notes: string
     uploadedAfter: number
   }): Promise<void> {

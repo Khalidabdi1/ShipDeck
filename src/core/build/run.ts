@@ -15,7 +15,18 @@ import { androidKeystoreName, androidSigningScope, gradleSigningArgs } from "../
 import type { SigningSpawn } from "../credentials/command"
 import { hasIosSigning, installSigning } from "../credentials/ios"
 import { duration } from "../duration"
-import type { Actor, Build, BuildStep, LogLine, Runner } from "../model"
+import { gradleFile, xcodeContainers } from "../frameworks/detect"
+import { missingToolMessage, preflightToolchain, toolchainFor } from "../frameworks/toolchain"
+import { xcodeRequirement } from "../frameworks/xcode"
+import {
+  type Actor,
+  type Build,
+  type BuildStep,
+  frameworkPlatforms,
+  frameworkSupportsUpdates,
+  type LogLine,
+  type Runner,
+} from "../model"
 import { notify, notifyTargets } from "../notify"
 import { cacheDir, vaultDir } from "../paths"
 import { runGit } from "../releasenotes"
@@ -61,6 +72,7 @@ interface StartBuildOptions extends Omit<BuildPlanOptions, "buildId"> {
   vault?: Vault
   signingSpawn?: SigningSpawn
   signingHome?: string
+  which?: typeof Bun.which
 }
 
 export interface RunningBuild {
@@ -133,11 +145,15 @@ function workspaceArguments(step: PlannedStep, scheme: string | undefined): stri
   ]
 }
 
-function findArtifact(pattern: string, directory: boolean): string {
+function findArtifact(pattern: string, directory?: boolean): string {
   const dir = dirname(pattern)
-  const matches = [...new Bun.Glob(basename(pattern)).scanSync({ cwd: dir, absolute: true, onlyFiles: !directory })]
+  const matches = [
+    ...new Bun.Glob(basename(pattern)).scanSync({ cwd: dir, absolute: true, onlyFiles: directory === false }),
+  ]
     .map((path) => ({ path, stat: statSync(path) }))
-    .filter(({ stat }) => (directory ? stat.isDirectory() : stat.isFile()))
+    .filter(({ stat, path }) =>
+      stat.isDirectory() ? directory !== false && path.endsWith(".app") : directory !== true,
+    )
     .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || a.path.localeCompare(b.path))
   const path = matches[0]?.path
   if (!path) throw new Error(`No build artifact found at ${pattern}`)
@@ -146,12 +162,14 @@ function findArtifact(pattern: string, directory: boolean): string {
 
 /** Gradle has no standard versionCode override. Patch the native prebuild output for this
  * invocation and restore it afterward. Expo's app.json is never edited. */
-function patchVersionCode(root: string, number: number, skip: (line: string) => void): () => void {
-  const path = join(root, "android", "app", "build.gradle")
+function patchVersionCode(native: string, number: number, skip: (line: string) => void, kotlin: boolean): () => void {
+  const path = (kotlin && gradleFile(join(native, "app"), "build.gradle")) || join(native, "app", "build.gradle")
   const original = existsSync(path) ? readFileSync(path, "utf8") : ""
-  const pattern = /^(\s*versionCode[ \t]+)\d+\b/m
+  const pattern = kotlin ? /^(\s*versionCode(?:[ \t]*[=(][ \t]*|[ \t]+))\d+\b/m : /^(\s*versionCode[ \t]+)\d+\b/m
   if (!pattern.test(original)) {
-    skip("Skipping Android auto-increment because android/app/build.gradle has no numeric versionCode")
+    skip(
+      `Skipping Android auto-increment because ${kotlin ? "app/build.gradle(.kts)" : "android/app/build.gradle"} has no numeric versionCode`,
+    )
     return () => {}
   }
   const updated = original.replace(pattern, (_match, prefix: string) => `${prefix}${number}`)
@@ -194,6 +212,7 @@ export function startBuild({
   vault,
   signingSpawn,
   signingHome,
+  which,
   ...options
 }: StartBuildOptions): RunningBuild {
   const ssh = runner.kind === "ssh" ? runner.ssh : undefined
@@ -201,13 +220,16 @@ export function startBuild({
   // Vault secrets never leave this machine; an SSH runner keeps its own env and signing setup.
   if (ssh && Object.keys(secrets).length) throw new Error("Configure this profile's secrets on the SSH runner itself")
   const { project, profile, profileName, os } = options
+  const framework = project.framework ?? "expo"
   const root = realpathSync(resolve(options.root))
   const cache = options.cache?.enabled === false ? undefined : { hits: 0, total: 0, savedMs: 0 }
   const cacheRoot = cache && !ssh ? cacheDir() : undefined
   const bundleId = project.iosBundleId ?? (project.androidPackage ? "" : project.bundleId)
   const exportMethod = profile.ios?.exportMethod ?? (profile.distribution === "store" ? "app-store-connect" : "ad-hoc")
-  const requiresIosSigning = os === "ios" && !profile.ios?.simulator && profile.distribution !== "simulator"
-  const requiresAndroidSigning = os === "android" && profile.distribution !== "simulator"
+  const simulatorBuild = profile.ios?.simulator || profile.distribution === "simulator"
+  const requiresIosSigning = os === "ios" && !simulatorBuild && (framework === "expo" || framework === "swift")
+  const requiresAndroidSigning =
+    os === "android" && profile.distribution !== "simulator" && (framework === "expo" || framework === "kotlin")
   const iosKind = exportMethod === "development" ? "development" : exportMethod === "ad-hoc" ? "internal" : "store"
   const signingFix =
     os === "ios"
@@ -222,7 +244,7 @@ export function startBuild({
     by,
     version: project.version,
     projectRoot: root,
-    buildNumber: buildNumber + Number(profile.autoIncrement ?? false),
+    buildNumber: buildNumber + Number(framework !== "exact" && (profile.autoIncrement ?? false)),
     commit: "",
     branch: "",
     createdAt: now(),
@@ -232,7 +254,22 @@ export function startBuild({
   })
   const dir = buildDirectory(root, os, initial.id)
   const remote = ssh
-    ? createSshBuildSpawn(root, { ...ssh, id: runner.id, os: runner.os }, { artifactDir: dir, env: profile.env })
+    ? createSshBuildSpawn(
+        root,
+        { ...ssh, id: runner.id, os: runner.os },
+        {
+          artifactDir: dir,
+          env: profile.env,
+          extraExcludes:
+            framework === "exact"
+              ? ["/.exact/build"]
+              : framework === "flutter"
+                ? ["/build"]
+                : framework === "kotlin"
+                  ? ["/app/build"]
+                  : undefined,
+        },
+      )
     : undefined
   const templateDir = buildDirectory(root, os, "{id}")
   const steps = queued.map((step) => ({
@@ -294,6 +331,7 @@ export function startBuild({
           {
             exportMethod,
             androidVersionCode: step.name === "Gradle" && profile.autoIncrement ? initial.buildNumber : undefined,
+            kotlin: framework === "kotlin",
           },
         )
       : spawn(argv, {
@@ -392,10 +430,27 @@ export function startBuild({
       }
     }
     const restore =
-      step.name === "Gradle" && profile.autoIncrement ? patchVersionCode(root, initial.buildNumber, skip) : undefined
+      step.name === "Gradle" && profile.autoIncrement
+        ? patchVersionCode(step.cwd, initial.buildNumber, skip, framework === "kotlin")
+        : undefined
     try {
       const simulator = step.name === "Build"
-      let argv = simulator || step.name === "Archive" ? workspaceArguments(step, profile.ios?.scheme) : step.argv
+      let argv =
+        step.argv[0] === "xcodebuild" && step.argv[1] === "-workspace"
+          ? workspaceArguments(step, profile.ios?.scheme)
+          : step.argv
+      if (framework === "swift" && argv[1] === "-project" && existsSync(join(root, "Podfile"))) {
+        const workspace = xcodeContainers(root, "xcworkspace")[0]
+        if (workspace) argv = [argv[0] ?? "xcodebuild", "-workspace", workspace, ...argv.slice(3)]
+      }
+      if (argv.includes("--export-options-plist")) {
+        writeFileSync(
+          join(dir, "ExportOptions.plist"),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>method</key><string>${Bun.escapeHTML(exportMethod)}</string>
+<key>signingStyle</key><string>automatic</string></dict></plist>`,
+        )
+      }
       let glob = step.artifactGlob
       let hit: boolean | undefined
       if (cache && cacheRoot && step.cacheKind === "derived") {
@@ -457,7 +512,9 @@ export function startBuild({
         await command({ ...step, env }, argv, report?.read)
         hit = report?.hit()
       } else {
-        await command(step, argv)
+        const env =
+          framework !== "expo" && sdkRoot ? { ...step.env, ANDROID_HOME: sdkRoot, ANDROID_SDK_ROOT: sdkRoot } : step.env
+        await command({ ...step, env }, argv)
       }
       if (build.state !== "running") return {}
       if (pods) {
@@ -465,13 +522,13 @@ export function startBuild({
         hit = false
       }
       if (!glob) return { hit }
-      const output = findArtifact(glob, simulator)
-      if (simulator) {
+      const output = findArtifact(glob, framework === "exact" && os === "ios" ? undefined : simulator)
+      if (statSync(output).isDirectory()) {
         const zip = join(dir, `${basename(output)}.zip`)
         await command(step, ["ditto", "-c", "-k", "--keepParent", output, zip])
         if (build.state === "running" && !existsSync(zip)) throw new Error(`No simulator ZIP found at ${zip}`)
         artifact = zip
-      } else if (os === "android") {
+      } else if (os === "android" || framework === "exact" || framework === "flutter") {
         // Preserve each recorded artifact when subsequent Gradle runs reuse the output directory.
         artifact = join(dir, basename(output))
         copyFileSync(output, artifact)
@@ -485,11 +542,36 @@ export function startBuild({
   }
 
   const expoPath = join(root, "node_modules", ".bin", process.platform === "win32" ? "expo.cmd" : "expo")
-  const done = serial(join(root, os), async () => {
+  // Flutter and Exact share generated files across platform builds.
+  const done = serial(join(root, framework === "flutter" || framework === "exact" ? framework : os), async () => {
     let completed = 0
     try {
       if (build.state === "canceled") return build
-      if (!remote && os === "android") {
+      let xcodeVersion = runner.xcode
+      if (!remote && framework !== "expo") {
+        const env = { ...process.env, ...profile.env, ...secrets }
+        const checked = await preflightToolchain(framework, os, root, env, which)
+        sdkRoot = checked.sdkRoot
+        xcodeVersion = checked.xcodeVersion
+        // Profile or vault PATH settings can differ from the PATH used to render the plan.
+        if (framework === "exact" && steps[0]) steps[0].argv[0] = "exact"
+      }
+      if (remote && framework !== "expo") {
+        for (const tool of toolchainFor(framework, os)) {
+          try {
+            const output = await remote.probeTool(tool.argv, root, tool.name === "Android SDK")
+            if (tool.name === "xcodebuild") xcodeVersion = output
+          } catch {
+            throw new Error(missingToolMessage(tool))
+          }
+        }
+      }
+      if (os === "ios" && profile.distribution === "store" && !simulatorBuild) {
+        const requirement = xcodeRequirement(xcodeVersion ?? "", new Date(now()))
+        if (!requirement.ok) log("err", `warning: ${requirement.message}`)
+        else if (requirement.nextWarning) log("out", `note: ${requirement.nextWarning} (ITMS-90725)`)
+      }
+      if (!remote && framework === "expo" && os === "android") {
         const native = join(root, os)
         const env = { ...process.env, ...profile.env, ...secrets }
         index = steps.findIndex(({ name }) => name === "Gradle")
@@ -506,7 +588,9 @@ export function startBuild({
         throw new SigningMissing(
           bundleId
             ? "No current iOS signing credentials match the bundle ID and distribution."
-            : "Set expo.ios.bundleIdentifier before generating signing credentials.",
+            : framework === "expo"
+              ? "Set expo.ios.bundleIdentifier before generating signing credentials."
+              : "Set PRODUCT_BUNDLE_IDENTIFIER before generating signing credentials.",
         )
       }
       if (
@@ -557,7 +641,7 @@ export function startBuild({
         if (build.state !== "running") return build
       }
       // A remote build's native tree lives on the runner, so its fingerprint can't be taken here.
-      if (!remote && hasFingerprintTool(root)) {
+      if (!remote && frameworkSupportsUpdates(framework) && hasFingerprintTool(root)) {
         try {
           const { hash, sources } = await projectFingerprint(root, undefined, {
             env: { ...process.env, ...profile.env, CI: "1", ...secrets },
@@ -659,8 +743,10 @@ export function startBuild({
 }
 
 /** Start both platforms with independent build records, logs and cancellation. */
-export function startBuildAll(options: Omit<StartBuildOptions, "os">): [RunningBuild, RunningBuild] {
-  return [startBuild({ ...options, os: "ios" }), startBuild({ ...options, os: "android" })]
+export function startBuildAll(options: Omit<StartBuildOptions, "os">): [RunningBuild, ...RunningBuild[]] {
+  const [first, ...others] = frameworkPlatforms[options.project.framework ?? "expo"]
+  if (!first) throw new Error("No supported build platforms.")
+  return [startBuild({ ...options, os: first }), ...others.map((os) => startBuild({ ...options, os }))]
 }
 
 /** A known rule anywhere in the log, with line numbers that match the stored log. */

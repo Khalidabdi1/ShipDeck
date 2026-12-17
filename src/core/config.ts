@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { FrameworkSchema } from "./frameworks/detect"
 import { sshRunnerSchema } from "./runners/ssh"
 
 const profileSchema = z.object({
@@ -19,6 +20,7 @@ const profileSchema = z.object({
       simulator: z.boolean().optional(),
     })
     .optional(),
+  exact: z.object({ profile: z.string().optional() }).optional(),
   android: z
     .object({
       buildType: z.enum(["aab", "apk"]),
@@ -34,6 +36,7 @@ const profileSchema = z.object({
 /** Validate the settings stored in a project's shipdeck.json. */
 export const ShipdeckConfigSchema = z.object({
   $schema: z.string().optional(),
+  framework: FrameworkSchema.optional(),
   profiles: z.record(z.string(), profileSchema),
   runners: z.array(sshRunnerSchema),
   updates: z
@@ -150,7 +153,7 @@ export function resolveProfile(cfg: ShipdeckConfig, name: string): ResolvedProfi
     }
 
     chain.add(current)
-    const { extends: parentName, env, ios, android, distribution, runner, ...options } = profile
+    const { extends: parentName, env, ios, android, exact, distribution, runner, ...options } = profile
     const parent = parentName === undefined ? undefined : resolve(parentName)
 
     return {
@@ -161,6 +164,7 @@ export function resolveProfile(cfg: ShipdeckConfig, name: string): ResolvedProfi
       ...(env && { env: { ...parent?.env, ...env } }),
       ...(ios && { ios: { ...parent?.ios, ...ios } }),
       ...(android && { android: { ...parent?.android, ...android } }),
+      ...(exact && { exact: { ...parent?.exact, ...exact } }),
     }
   }
 
