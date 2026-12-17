@@ -32,6 +32,9 @@
   },
   "scripts": {
     "dev": "bun run src/cli/main.ts",
+    "demo": "bun run src/cli/main.ts --demo",
+    "demo:exact": "bun run src/cli/main.ts --demo exact",
+    "demo:swift": "bun run src/cli/main.ts --demo swift",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",

@@ -21,14 +21,15 @@ Use the Bun version pinned in [`.bun-version`](.bun-version). Install once at th
 git clone https://github.com/Khalidabdi1/ShipDeck.git
 cd ShipDeck
 bun install
-bun run dev -- --demo
+bun run demo
 ```
 
 The built-in demo gives you sample builds, runners, credentials and update channels to work with.
 
 | Command | What it does |
 | --- | --- |
-| `bun run dev -- --demo` | Open the terminal UI with demo data |
+| `bun run demo` | Open the terminal UI with the Expo demo data |
+| `bun run demo:exact`, `bun run demo:swift` | Open the Expo Exact or Swift demo |
 | `bun run check` | Run typechecking, lint and all tests |
 | `bun run typecheck` | Run the TypeScript compiler without emitting files |
 | `bun run lint` | Check the repo with Biome |

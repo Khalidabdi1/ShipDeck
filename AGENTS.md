@@ -14,7 +14,7 @@ updates are served from your own storage.
 
 ```sh
 bun install                    # Bun >= 1.3.14 (see .bun-version)
-bun run dev -- --demo          # open the TUI on the built-in demo project
+bun run demo                   # open the TUI on the Expo demo (demo:exact, demo:swift for the others)
 bun run check                  # typecheck + lint + tests: must pass before every commit
 bun run typecheck              # tsc --noEmit
 bun run lint                   # biome check .   (bunx biome check --write <paths> to fix)

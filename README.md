@@ -146,7 +146,9 @@ Use the Bun version in [`.bun-version`](.bun-version):
 git clone https://github.com/Khalidabdi1/ShipDeck.git
 cd ShipDeck
 bun install
-bun run dev -- --demo
+bun run demo          # Expo demo
+bun run demo:exact    # Expo Exact demo
+bun run demo:swift    # Swift demo
 ```
 
 ## Keys
