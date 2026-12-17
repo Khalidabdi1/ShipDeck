@@ -109,6 +109,74 @@ export function OfflineNotice() {
   )
 }
 
+/** Doop frame 28: a build tool ShipDeck needs isn't on this runner. ShipDeck never installs it. */
+export function ToolchainMissingNotice({
+  tool,
+  name,
+  url,
+  runner,
+  other,
+}: {
+  tool: string
+  name: string
+  url: string
+  runner: string
+  /** Another runner that has the tool */
+  other?: string
+}) {
+  return (
+    <Notice
+      tone="error"
+      title={`${tool} isn't installed on ${runner}`}
+      body={`ShipDeck doesn't install toolchains. Get ${name} from ${url}${other ? `, or build on ${other}` : ""}.`}
+      actionGap={0}
+      actions={[["c", "Check again"], ...(other ? ([["u", `Use ${other}`]] as const) : [])]}
+    />
+  )
+}
+
+/** Doop frame 28: the Updates section for a project that isn't Expo. */
+export function UpdatesExpoOnlyNotice() {
+  return (
+    <Notice
+      tone="info"
+      title="Updates are Expo only"
+      body="Exact, Flutter, Swift and Kotlin apps ship through the stores. Submit a build, or upload your own .ipa / .aab."
+      actionGap={0}
+      actions={[
+        ["2", "Submit"],
+        ["o", "Upload a file"],
+      ]}
+    />
+  )
+}
+
+/** Doop frame 28: Apple rejects uploads built with an older SDK (ITMS-90725). */
+export function XcodeTooOldNotice({
+  xcode,
+  required,
+  from,
+  runner,
+}: {
+  xcode: string
+  required: number
+  from: string
+  runner: string
+}) {
+  return (
+    <Notice
+      tone="warn"
+      title={`Xcode ${xcode} is too old from ${from}`}
+      body={`Apple will reject uploads not built with the iOS ${required} SDK (ITMS-90725). Update Xcode on ${runner}.`}
+      actionGap={0}
+      actions={[
+        ["enter", "Upload anyway"],
+        ["esc", "Cancel"],
+      ]}
+    />
+  )
+}
+
 /** Doop frame 18 · States reference. Individual notices also fit inside the pane that owns them. */
 export function ProblemStatesScreen({
   width,

@@ -1,4 +1,5 @@
 export { Actor } from "./Actor"
+export { Framework, type FrameworkId } from "./Framework"
 export { KeyHint, type KeyHintPair, KeyHints } from "./KeyHint"
 export { NavItem } from "./NavItem"
 export { Notice } from "./Notice"

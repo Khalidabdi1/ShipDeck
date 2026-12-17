@@ -111,7 +111,10 @@ printf 'osVersion=%s\n' "$(sw_vers -productVersion 2>/dev/null || uname -r)"
 printf 'cores=%s\n' "$(getconf _NPROCESSORS_ONLN 2>/dev/null)"
 printf 'xcode=%s\n' "$(xcodebuild -version 2>/dev/null | sed -n '1s/^Xcode //p')"
 printf 'jdk=%s\n' "$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p')"
-printf 'node=%s\n' "$(node --version 2>/dev/null | sed 's/^v//')"`
+printf 'node=%s\n' "$(node --version 2>/dev/null | sed 's/^v//')"
+printf 'android=%s\n' "$(ls "$ANDROID_HOME/platforms" "$ANDROID_SDK_ROOT/platforms" "$HOME/Android/Sdk/platforms" 2>/dev/null | sed -n 's/^android-//p' | sort -n | tail -1)"
+printf 'exact=%s\n' "$(exact --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+printf 'flutter=%s\n' "$(flutter --version 2>/dev/null | sed -n '1s/^Flutter \([^ ]*\).*/\1/p')"`
 
 export async function probeSshRunner(runner: SshRunnerConfig, spawn = bunSpawn): Promise<Runner> {
   const state: Runner = {
@@ -150,6 +153,9 @@ export async function probeSshRunner(runner: SshRunnerConfig, spawn = bunSpawn):
       xcode: values.get("xcode") || undefined,
       jdk: values.get("jdk") || undefined,
       node: values.get("node") || undefined,
+      androidSdk: values.get("android") || undefined,
+      exact: values.get("exact") || undefined,
+      flutter: values.get("flutter") || undefined,
     }
   } catch {
     return state

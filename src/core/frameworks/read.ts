@@ -6,7 +6,15 @@ import { buildNumber, displayPath } from "./metadata"
 
 type Metadata = Pick<
   Project,
-  "name" | "iosBundleId" | "androidPackage" | "androidVersionCode" | "sdk" | "version" | "buildNumber"
+  | "name"
+  | "iosBundleId"
+  | "androidPackage"
+  | "androidVersionCode"
+  | "sdk"
+  | "version"
+  | "buildNumber"
+  | "xcodeContainer"
+  | "scheme"
 >
 
 const text = z.string().min(1).optional().catch(undefined)
@@ -139,7 +147,16 @@ function readSwift(root: string): Metadata {
     (reference && resolve(dirname(workspace ?? root), reference)) ??
     projects[0]
   const { iosBundleId, version, number } = xcodeMetadata(project || projects[0])
-  return { name, sdk: "", version: version ?? "0.0.0", buildNumber: number ?? 1, ...(iosBundleId && { iosBundleId }) }
+  const container = workspace ?? projects[0]
+  return {
+    name,
+    sdk: "",
+    version: version ?? "0.0.0",
+    buildNumber: number ?? 1,
+    scheme: name,
+    ...(container && { xcodeContainer: basename(container) }),
+    ...(iosBundleId && { iosBundleId }),
+  }
 }
 
 function readKotlin(root: string): Metadata {

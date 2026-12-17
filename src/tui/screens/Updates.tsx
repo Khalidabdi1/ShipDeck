@@ -2,7 +2,7 @@ import type { Channel, Update } from "../../core/model"
 import { type Column, Pane, Progress, Table } from "../components"
 import { age } from "../format"
 import { color } from "../theme"
-import { NoChannelsNotice } from "./ProblemStates"
+import { NoChannelsNotice, UpdatesExpoOnlyNotice } from "./ProblemStates"
 
 const deviceCount = new Intl.NumberFormat("en-US")
 
@@ -21,7 +21,10 @@ export function UpdatesScreen({
   lowerSelected = -1,
   width,
   now,
+  expoOnly = false,
 }: {
+  /** The project isn't Expo: OTA updates don't apply (Doop frame 28) */
+  expoOnly?: boolean
   channels: Channel[]
   updates: Update[]
   selected: number
@@ -58,6 +61,12 @@ export function UpdatesScreen({
     },
   ]
 
+  if (expoOnly)
+    return (
+      <Pane title="Channels (0)" focused zone={0}>
+        <UpdatesExpoOnlyNotice />
+      </Pane>
+    )
   return (
     <>
       <Pane title={`Channels (${channels.length})`} focused zone={0}>
@@ -109,5 +118,12 @@ export const updatesHints = [
   ["b", "Roll back"],
   ["m", "Promote"],
   ["tab", "Switch"],
+  ["?", "Keys"],
+] as const
+
+/** Footer for a project that isn't Expo: the notice's own keys (Doop frame 28). */
+export const updatesExpoOnlyHints = [
+  ["2", "Submit"],
+  ["o", "Upload a file"],
   ["?", "Keys"],
 ] as const

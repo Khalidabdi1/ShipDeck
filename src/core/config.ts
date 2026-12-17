@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { FrameworkSchema } from "./frameworks/detect"
+import type { Framework } from "./model"
 import { sshRunnerSchema } from "./runners/ssh"
 
 const profileSchema = z.object({
@@ -131,6 +132,25 @@ export function defaultConfig(): ShipdeckConfig {
     },
     runners: [],
   }
+}
+
+/**
+ * The profiles first-run setup writes for a project that isn't Expo (Doop frame 27). Exact's own
+ * CLI profile is "app-drop"; native projects get a simulator/ad-hoc/store trio.
+ */
+export function starterConfig(framework: Exclude<Framework, "expo">): ShipdeckConfig {
+  const profiles: ShipdeckConfig["profiles"] =
+    framework === "exact"
+      ? {
+          "app-drop": { distribution: "internal", exact: { profile: "app-drop" } },
+          production: { distribution: "store", exact: { profile: "production" } },
+        }
+      : {
+          development: { distribution: "simulator" },
+          preview: { distribution: "internal" },
+          production: { distribution: "store" },
+        }
+  return { framework, profiles, runners: [] }
 }
 
 type Profile = ShipdeckConfig["profiles"][string]

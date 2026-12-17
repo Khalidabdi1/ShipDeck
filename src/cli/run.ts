@@ -79,7 +79,7 @@ async function openProject(cwd: string): Promise<number> {
 
   const { loadConfig, loadDeck } = await import("../core/deck")
   const { startBuild, startBuildAll } = await import("../core/build/run")
-  const { defaultConfig, resolveProfile, writeConfig } = await import("../core/config")
+  const { defaultConfig, resolveProfile, starterConfig, writeConfig } = await import("../core/config")
   const { openStore } = await import("../core/store")
   const { openDeck } = await import("../tui/run")
   const { openUpdateStore, publishProjectUpdate, projectUpdateStorage, localPublisher } = await import(
@@ -252,10 +252,13 @@ async function openProject(cwd: string): Promise<number> {
       firstRun,
       ...actions,
       onFirstRunContinue: async (choice) => {
+        const framework = deck.project.framework ?? "expo"
         const config =
-          choice === "import"
-            ? imported
-            : { profiles: { production: defaultConfig().profiles.production ?? {} }, runners: [] }
+          choice === "write" && framework !== "expo"
+            ? starterConfig(framework)
+            : choice === "import"
+              ? imported
+              : { profiles: { production: defaultConfig().profiles.production ?? {} }, runners: [] }
         if (!config) throw new Error("No EAS profiles to import")
         for (const profile of Object.keys(config.profiles)) resolveProfile(config, profile)
         await writeConfig(root, config, { exclusive: true })

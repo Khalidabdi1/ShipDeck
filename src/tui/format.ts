@@ -1,5 +1,5 @@
 import { stringWidth } from "bun"
-import type { Build } from "../core/model"
+import type { Build, Framework } from "../core/model"
 import { layout } from "./theme"
 
 const graphemes = new Intl.Segmenter()
@@ -33,11 +33,19 @@ export { duration } from "../core/duration"
 
 export const versionLabel = (b: Pick<Build, "version" | "buildNumber">) => `${b.version} (${b.buildNumber})`
 
-export function buildStatusLabel(b: Build, short = false): string {
+/**
+ * Doop frame 24: a running build of a CLI-driven framework names its tool ("exact build 48%");
+ * Expo and native builds keep "building 62%" (frame 01).
+ */
+const runningVerb: Partial<Record<Framework, string>> = { exact: "exact build", flutter: "flutter build" }
+
+export function buildStatusLabel(b: Build, short = false, framework: Framework = "expo"): string {
   switch (b.state) {
-    case "running":
-      if (b.progress === undefined) return "building"
-      return short ? `${b.progress}%` : `building ${b.progress}%`
+    case "running": {
+      const verb = runningVerb[framework] ?? "building"
+      if (b.progress === undefined) return verb
+      return short ? `${b.progress}%` : `${verb} ${b.progress}%`
+    }
     case "ok":
       return "finished"
     case "failed":
@@ -52,4 +60,20 @@ export function buildStatusLabel(b: Build, short = false): string {
 /** Width available inside a pane in the main column, for a terminal `cols` wide. */
 export function paneInnerWidth(cols: number): number {
   return cols - 8 - layout.sidebar - layout.gutter - 2 - 4
+}
+
+/** The SDK part of the project line (Doop frames 01 and 24). */
+export function frameworkSdkLabel(project: { framework?: Framework; sdk: string }): string {
+  switch (project.framework ?? "expo") {
+    case "expo":
+      return `Expo SDK ${project.sdk}`
+    case "exact":
+      return "Expo Exact preview"
+    case "flutter":
+      return project.sdk ? `Flutter ${project.sdk}` : "Flutter"
+    case "swift":
+      return "Swift · Xcode project"
+    case "kotlin":
+      return "Kotlin · Gradle project"
+  }
 }

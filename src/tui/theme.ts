@@ -27,6 +27,12 @@ export const color = {
   info: "#8fb0cc",
   /** Warnings: expiring credentials, blocked publish */
   warn: "#d9b45a",
+  /** Framework identity colours (Doop --color-fw-*). Identity only, never a state. */
+  fwExpo: "#e4e1ec",
+  fwExact: "#5fcfc4",
+  fwFlutter: "#5aa9f0",
+  fwSwift: "#f2895b",
+  fwKotlin: "#e27bd0",
   /** The failing log line: err at 14% over ground (Doop: color-mix(err 14%, transparent)) */
   errWash: "#2a161a",
 } as const

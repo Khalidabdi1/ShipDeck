@@ -1,4 +1,4 @@
-import type { Deck } from "./model"
+import type { Build, Deck } from "./model"
 import { parseSubject } from "./releasenotes"
 
 /**
@@ -42,6 +42,7 @@ export function demoDeck(now = NOW): Deck {
         ndk: "27",
         node: "22.12",
         packageManager: "pnpm 10",
+        flutter: "3.38.4",
         online: true,
         busy: 0,
         cacheBytes: 4.1e9,
@@ -642,6 +643,122 @@ export function demoDeck(now = NOW): Deck {
         stream: "out" as const,
         text: text as string,
       })),
+    },
+  }
+}
+
+/**
+ * The "Tidepool" Expo Exact demo shown on Doop frame 24. Same runners as Harbor, with the exact
+ * CLI on this Mac, and a build list that shows an Exact build in progress and one that failed
+ * because a runner has no exact CLI.
+ */
+export function demoExactDeck(now = NOW): Deck {
+  const base = demoDeck(now)
+  const ago = (ms: number) => now - ms
+  const day = 24 * hour
+  const maya = { kind: "human", name: "maya" } as const
+  const local = base.runners.find((r) => r.kind === "local")
+  const exactBuild = (
+    id: number,
+    os: "ios" | "android",
+    profile: string,
+    version: string,
+    buildNumber: number,
+    createdAt: number,
+    by: Build["by"],
+  ): Build => ({
+    id,
+    os,
+    profile,
+    version,
+    buildNumber,
+    state: "ok",
+    runner: "local",
+    by,
+    commit: "c41e9a2",
+    branch: "main",
+    createdAt,
+    finishedAt: createdAt + 6 * min,
+    steps: [
+      { name: "Resolve profile", state: "ok", durationMs: 300 },
+      { name: "exact build", state: "ok", durationMs: 5 * min },
+      { name: "Upload artifact", state: "ok", durationMs: 4_000 },
+    ],
+  })
+  return {
+    ...base,
+    project: {
+      name: "Tidepool",
+      root: "/Users/maya/code/tidepool",
+      displayPath: "~/code/tidepool",
+      bundleId: "com.tidepool.app",
+      sdk: "",
+      version: "0.3.0",
+      buildNumber: 12,
+      autoIncrement: true,
+      framework: "exact",
+    },
+    runners: local ? [{ ...local, xcode: "26.2", exact: "0.1", busy: 1 }] : [],
+    builds: [
+      {
+        ...exactBuild(12, "android", "app-drop", "0.3.0", 12, ago(2 * min), maya),
+        state: "running",
+        progress: 48,
+        finishedAt: undefined,
+        steps: [
+          { name: "Resolve profile", state: "ok", durationMs: 300 },
+          { name: "exact build", state: "running", durationMs: 70_000 },
+          { name: "Upload artifact", state: "queued" },
+        ],
+      },
+      exactBuild(11, "ios", "preview", "0.3.0", 11, ago(1 * hour), { kind: "agent", name: "claude-code" }),
+      {
+        ...exactBuild(10, "android", "app-drop", "0.2.1", 10, ago(1 * day), { kind: "ci", name: "github-ci" }),
+        state: "failed",
+        steps: [
+          { name: "Resolve profile", state: "ok", durationMs: 300 },
+          { name: "exact build", state: "failed" },
+        ],
+        triage: {
+          summary: "exact not found",
+          title: "The exact CLI isn't installed on local",
+          cause: "Expo Exact apps build with the exact CLI, and it isn't on this runner's PATH.",
+          fix: "Install it from github.com/expo/exact, then press r to retry.",
+        },
+      },
+      exactBuild(9, "ios", "preview", "0.2.1", 9, ago(2 * day), maya),
+    ],
+  }
+}
+
+/** The "Pocketlog" native Swift demo shown on Doop frame 25: iOS only, one Mac runner. */
+export function demoSwiftDeck(now = NOW): Deck {
+  const base = demoDeck(now)
+  const local = base.runners.find((r) => r.kind === "local")
+  const linux = base.runners.find((r) => r.id === "linux-01")
+  return {
+    ...base,
+    project: {
+      name: "Pocketlog",
+      root: "/Users/maya/code/pocketlog",
+      displayPath: "~/code/pocketlog",
+      bundleId: "com.pocketlog.ios",
+      iosBundleId: "com.pocketlog.ios",
+      sdk: "",
+      version: "1.8.0",
+      buildNumber: 56,
+      autoIncrement: true,
+      framework: "swift",
+      xcodeContainer: "Pocketlog.xcworkspace",
+      scheme: "Pocketlog",
+    },
+    runners: [...(local ? [{ ...local, xcode: "26.2" }] : []), ...(linux ? [linux] : [])],
+    builds: base.builds.slice(0, 2),
+    profiles: ["development", "preview", "production"],
+    profileInfo: {
+      development: { distribution: "simulator" },
+      preview: { distribution: "internal" },
+      production: { distribution: "store" },
     },
   }
 }

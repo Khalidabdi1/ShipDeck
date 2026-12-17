@@ -210,6 +210,85 @@ test.each([
     ],
     footer: undefined,
   },
+  {
+    name: "builds-exact",
+    focused: "Builds (4)",
+    inactive: "Project",
+    selected: "❯ 12 AND app-drop 0.3.0 (12) ◐ exact build 48% local @ maya 2m",
+    copy: [
+      "▌exact · Tidepool · com.tidepool.app · Expo Exact preview · v0.3.0 (12)",
+      "runner local macOS 15.4 · Xcode 26.2 · exact 0.1",
+      "OTA updates are Expo only · Exact apps ship through the stores",
+      "10 AND app-drop 0.2.1 (10) ✕ exact not found local ◇ github-ci 1d",
+    ],
+    footer: "↑↓ Move n New build enter Logs r Retry i Install s Submit tab Switch ? Keys",
+  },
+  {
+    name: "newbuild-swift",
+    focused: "New build",
+    inactive: undefined,
+    selected: "❯ ◉ iOS Xcode 26.2",
+    copy: [
+      "▌swift Pocketlog · Pocketlog.xcworkspace · scheme Pocketlog",
+      "Android · not a Swift target",
+      "○ development simulator .app",
+      "❯ ◉ production App Store .ipa",
+      "linux-01 · no Xcode",
+      "❯ ◉ submit TestFlight",
+      "Builds iOS · production · v1.8.0 · build 57 (auto-bumped) · via xcodebuild",
+      "Same as shipdeck build -p ios --profile production --submit",
+    ],
+    footer: "↑↓ Choose ←→ Column enter Start build e Edit shipdeck.json esc Cancel",
+  },
+  {
+    name: "runners",
+    focused: "Runners (2 of 3 online)",
+    inactive: "linux-01 · toolchain by framework",
+    selected: "❯ linux-01 ci@10.0.4.21 ▌expo ▌kotlin ▌flutter ✓ idle",
+    copy: [
+      "Name Host Can build State",
+      "local this Mac ▌expo ▌swift ▌kotlin ▌exact ▌flutter ◐ busy #42",
+      "mac-mini build@mini.lan — ✕ unreachable",
+      "▌expo ✓ Node 22.12 · JDK 21 · Android SDK 36",
+      "▌swift × needs macOS and Xcode",
+      "▌exact × exact not found get it: github.com/expo/exact",
+      "▌kotlin ✓ JDK 21 · Android SDK 36",
+    ],
+    footer: "↑↓ Move a Add ssh host c Check toolchain w Wipe cache x Remove tab Switch ? Keys",
+  },
+  {
+    name: "first-run-exact",
+    focused: "Next",
+    inactive: "Setting up tidepool",
+    selected: "❯ ◉ Yes, write it profiles app-drop + production",
+    copy: [
+      "✓ ▌exact Expo Exact app · Tidepool app.json + app.contract",
+      "✓ iOS + Android · id com.tidepool.app app.json",
+      "✓ Xcode 26.2 · this Mac can sign iOS builds local",
+      "… exact CLI not found · builds need it github.com/expo/exact",
+      "… OTA updates are Expo only · Exact ships via stores roadmap",
+      "Write a shipdeck.json for this Exact app?",
+      "○ Not Exact pick the framework yourself",
+    ],
+    footer: "↑↓ Choose enter Continue q Quit",
+  },
+  {
+    name: "framework-states",
+    focused: undefined,
+    inactive: "Framework badge",
+    selected: undefined,
+    copy: [
+      "▌exact app.json + app.contract",
+      "▌swift .xcodeproj / .xcworkspace",
+      "flutter isn't installed on local",
+      "c Check again u Use linux-01",
+      "Updates are Expo only",
+      "2 Submit o Upload a file",
+      "Xcode 26.2 is too old from April 2027",
+      "enter Upload anyway esc Cancel",
+    ],
+    footer: undefined,
+  },
 ])("$name renders its Doop frame inside Shell", async ({ name, focused, inactive, selected, copy, footer }) => {
   const preview = previews[name]
   if (!preview) throw new Error(`Missing preview: ${name}`)
@@ -230,7 +309,7 @@ test.each([
     if (footer) {
       expect(normalized.at(-1)).toBe(footer)
       expect(rows.at(-2)?.trim()).toBe("")
-    } else {
+    } else if (name !== "framework-states") {
       expect(normalized.at(-1)).toMatch(/^╰─+/)
     }
 
@@ -326,6 +405,24 @@ test("App opens Keys over a section and a detail page, and restores each when it
       const frame = setup.captureCharFrame()
       expect(frame).toContain(visible)
       expect(frame).not.toContain(hidden)
+    }
+  } finally {
+    await act(async () => {
+      await setup.dispose()
+    })
+  }
+})
+
+test("? opens Keys when a kitty-protocol terminal sends it as shift+/", async () => {
+  // Ghostty, kitty and WezTerm send ESC[47;2u for "?" unless they also report alternate keys.
+  const setup = await testRender(<App deck={demoDeck()} />, { width: 112, height: 32, kittyKeyboard: true })
+  try {
+    for (const shown of [true, false]) {
+      await act(async () => {
+        setup.mockInput.pressKey("/", { shift: true })
+      })
+      await setup.renderOnce()
+      expect(setup.captureCharFrame().includes("╭─ Keys ")).toBe(shown)
     }
   } finally {
     await act(async () => {

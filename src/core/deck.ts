@@ -60,6 +60,8 @@ export function probeLocalRunner(): Runner {
   const chip =
     os === "macos" ? probe(["sysctl", "-n", "machdep.cpu.brand_string"])?.replace(/^Apple\s+/, "") : undefined
   const cocoapods = os === "macos" ? probe(["pod", "--version"]) : undefined
+  const exact = probe(["exact", "--version"])?.match(/(\d+\.\d+(?:\.\d+)?)/)?.[1]
+  const flutter = probe(["flutter", "--version"])?.match(/^Flutter\s+(\S+)/m)?.[1]
   const sdkRoot = androidSdk()
   const sdkLevel = sdkRoot ? latestAndroidPlatform(sdkRoot) : undefined
   const disk = diskUsage("/")
@@ -75,6 +77,8 @@ export function probeLocalRunner(): Runner {
     ...(node && { node }),
     ...(chip && { chip }),
     ...(cocoapods && { cocoapods }),
+    ...(exact && { exact }),
+    ...(flutter && { flutter }),
     ...(sdkLevel && { androidSdk: sdkLevel }),
     cacheBytes: cacheSize(cacheDir()).bytes,
     ...(disk && { disk }),

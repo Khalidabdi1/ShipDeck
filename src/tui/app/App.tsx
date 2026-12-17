@@ -4,7 +4,19 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ZodError } from "zod"
 import { readConfig } from "../../core/config"
 import { probeLocalRunner } from "../../core/deck"
-import type { Actor, Agent, Build, Credential, Deck, Device, LogLine, Submission, Update } from "../../core/model"
+import { toolchainOrder } from "../../core/frameworks/capability"
+import {
+  type Actor,
+  type Agent,
+  type Build,
+  type Credential,
+  type Deck,
+  type Device,
+  frameworkSupportsUpdates,
+  type LogLine,
+  type Submission,
+  type Update,
+} from "../../core/model"
 import { pickedByDefault, storeText } from "../../core/releasenotes"
 import { canSubmitBuild, submissionTarget } from "../../core/submit"
 import type { PublishResult } from "../../core/updates/workflow"
@@ -20,15 +32,21 @@ import { ConfigScreen, configHints } from "../screens/Config"
 import { CredentialsScreen, credentialsHints } from "../screens/Credentials"
 import { DevicesScreen, devicesHints } from "../screens/Devices"
 import { type EnvReveal, EnvScreen, envHints, envRows, isSecretInProfile } from "../screens/Env"
-import { type FirstRunChoice, FirstRunScreen, firstRunHints, setupOptions } from "../screens/FirstRun"
+import {
+  type FirstRunChoice,
+  FirstRunScreen,
+  firstRunHints,
+  frameworkOverrideHint,
+  setupOptions,
+} from "../screens/FirstRun"
 import { KeysOverlay, keysOverlayHints } from "../screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../screens/NewBuild"
 import { initialNewBuild, moveNewBuild, type NewBuildState, newBuildCommand } from "../screens/newBuildState"
 import { PublishBlockedScreen, publishBlockedHints } from "../screens/PublishBlocked"
 import { ReleaseNotesScreen, releaseNotesHints } from "../screens/ReleaseNotes"
-import { RunnersScreen, runnersHints, toolchainChecks } from "../screens/Runners"
+import { RunnersScreen, runnersHints } from "../screens/Runners"
 import { activeSubmissionCount, SubmitScreen, submitHints } from "../screens/Submit"
-import { channelHistory, UpdatesScreen, updatesHints } from "../screens/Updates"
+import { channelHistory, UpdatesScreen, updatesExpoOnlyHints, updatesHints } from "../screens/Updates"
 import { color, layout } from "../theme"
 import { nextChoice, permissionAfter, rolloutAfter, sectionAction, startBuild, unavailable } from "./actions"
 import { CompactShell } from "./CompactShell"
@@ -621,6 +639,7 @@ export function App({
           setSetupDone(true)
           return report("info", "Skipped project setup")
         }
+        if (choice === "other") return setSetupError(frameworkOverrideHint)
         setSetupBusy(true)
         setSetupError(undefined)
         void onFirstRunContinue(choice).then(
@@ -1047,6 +1066,10 @@ export function App({
         language: notes?.language ?? "en-US",
       })
     }
+    if (section === "updates" && !frameworkSupportsUpdates(deck.project.framework)) {
+      if (name === "o") return report("info", "Upload a file with shipdeck submit --ipa <file> or --aab <file>")
+      if (name === "p" || name === "%" || name === "b") return report("info", "Updates are Expo only")
+    }
     if (section === "updates" && name === "p" && deck.demo && deck.pendingPublish) {
       return setPage({ kind: "publishBlocked", publish: deck.pendingPublish })
     }
@@ -1085,6 +1108,14 @@ export function App({
     }
     if (section === "builds") {
       if (name === "n") return newBuild()
+      // Doop frame 28: the missing-CLI notice on an empty Builds pane.
+      const cli = deck.project.framework === "exact" || deck.project.framework === "flutter"
+      if (cli && deck.builds.length === 0 && name === "c")
+        return runProjectAction(async () => {
+          await refreshProject()
+          return { tone: "info", text: "Checked the toolchain again" }
+        })
+      if (cli && deck.builds.length === 0 && name === "u") return newBuild()
       const build = deck.builds[sel]
       if (enter && build) {
         const log = readBuildLog?.(build.id, false)
@@ -1332,6 +1363,7 @@ function viewFor(
       return {
         node: (
           <UpdatesScreen
+            expoOnly={!frameworkSupportsUpdates(deck.project.framework)}
             channels={deck.channels}
             updates={deck.updates}
             selected={sel}
@@ -1340,8 +1372,10 @@ function viewFor(
             now={deck.now}
           />
         ),
-        hints: updatesHints,
-        zones: [deck.channels.length, channelHistory(deck.channels[sel], deck.updates).length],
+        hints: frameworkSupportsUpdates(deck.project.framework) ? updatesHints : updatesExpoOnlyHints,
+        zones: frameworkSupportsUpdates(deck.project.framework)
+          ? [deck.channels.length, channelHistory(deck.channels[sel], deck.updates).length]
+          : [0, 0],
       }
     case "agents":
       return {
@@ -1408,7 +1442,7 @@ function viewFor(
 
 /** An offline runner shows a message instead of checks, so there is nothing to move into. */
 function runnerChecks(runner: Deck["runners"][number] | undefined): number {
-  return runner?.online ? toolchainChecks(runner).length : 0
+  return runner?.online ? toolchainOrder.length : 0
 }
 
 function selectedSession(deck: Deck, agentId: string) {

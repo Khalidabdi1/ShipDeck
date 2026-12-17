@@ -1,16 +1,47 @@
 import { TextAttributes } from "@opentui/core"
-import type { Build, Deck } from "../../core/model"
-import { Actor, type Column, Pane, Platform, Status, Table } from "../components"
-import { age, buildStatusLabel, paneInnerWidth, versionLabel } from "../format"
+import { stringWidth } from "bun"
+import {
+  type Build,
+  type Deck,
+  type Framework as FrameworkId,
+  frameworkLabels,
+  frameworkSupportsUpdates,
+} from "../../core/model"
+import { Actor, type Column, Framework, Pane, Platform, Status, Table } from "../components"
+import { age, buildStatusLabel, frameworkSdkLabel, paneInnerWidth, versionLabel } from "../format"
 import { color, layout } from "../theme"
-import { NoBuildsNotice, noBuildsBody } from "./ProblemStates"
+import { NoBuildsNotice, noBuildsBody, ToolchainMissingNotice } from "./ProblemStates"
 
 const dot = <span fg={color.faint}>{" · "}</span>
+
+const cliTools = {
+  exact: { tool: "exact", name: "Expo Exact", url: "github.com/expo/exact" },
+  flutter: { tool: "flutter", name: "Flutter", url: "docs.flutter.dev/install" },
+} as const
+
+/** Doop frame 28: the framework's CLI isn't on this machine; name a runner that has it. */
+function cliMissing(deck: Deck, framework: FrameworkId) {
+  if (framework !== "exact" && framework !== "flutter") return undefined
+  const has = (r: Deck["runners"][number]) => (framework === "exact" ? r.exact : r.flutter)
+  const local = deck.runners.find((r) => r.kind === "local")
+  if (!local || has(local)) return undefined
+  const other = deck.runners.find((r) => r.kind !== "local" && r.online && has(r))?.id
+  return { ...cliTools[framework], runner: local.id, ...(other && { other }) }
+}
 
 /** Doop frame 01 · Builds (home). */
 export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: number; cols: number }) {
   const compact = cols < layout.compactBelow
   const { project } = deck
+  const framework = project.framework ?? "expo"
+  const missingTool = cliMissing(deck, framework)
+  // Badge + " · name · id · sdk · " must fit one row; on a narrow pane "(build 12)" shortens to "(12)".
+  const versionLong = `v${project.version} (build ${project.buildNumber})`
+  const lineWidth = stringWidth(
+    `▌${framework} · ${project.name} · ${project.bundleId} · ${frameworkSdkLabel(project)} · ${versionLong}`,
+  )
+  const projectVersion =
+    lineWidth <= paneInnerWidth(cols) ? versionLong : `v${project.version} (${project.buildNumber})`
   const local = deck.runners.find((r) => r.kind === "local")
   const remote = deck.runners.find((r) => r.kind === "ssh")
   const columns: Column<Build>[] = [
@@ -20,8 +51,8 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
     { header: "Version", text: versionLabel, optional: true },
     {
       header: "Status",
-      text: (b) => `x ${buildStatusLabel(b, compact)}`,
-      render: (b) => <Status state={b.state} label={buildStatusLabel(b, compact)} />,
+      text: (b) => `x ${buildStatusLabel(b, compact, framework)}`,
+      render: (b) => <Status state={b.state} label={buildStatusLabel(b, compact, framework)} />,
     },
     { header: "Runner", text: (b) => b.runner, optional: true },
     {
@@ -35,7 +66,11 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
   const table = (
     <Pane title={`Builds (${deck.builds.length})`} focused>
       {deck.builds.length === 0 ? (
-        <NoBuildsNotice body={noBuildsBody(deck.runners)} />
+        missingTool ? (
+          <ToolchainMissingNotice {...missingTool} />
+        ) : (
+          <NoBuildsNotice body={noBuildsBody(deck.runners)} />
+        )
       ) : (
         <Table
           columns={compact ? columns.filter((c) => !c.optional) : columns}
@@ -51,23 +86,29 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
   return (
     <>
       <Pane title="Project">
-        <text fg={color.muted}>
-          <span fg={color.ink} attributes={TextAttributes.BOLD}>
-            {project.name}
-          </span>
-          {dot}
-          {project.bundleId}
-          {dot}
-          {`Expo SDK ${project.sdk}`}
-          {dot}
-          {`v${project.version} (build ${project.buildNumber})`}
-        </text>
+        <box flexDirection="row" flexShrink={0} height={1}>
+          <Framework fw={framework} />
+          <text fg={color.muted} flexGrow={1} wrapMode="none">
+            {dot}
+            <span fg={color.ink} attributes={TextAttributes.BOLD}>
+              {project.name}
+            </span>
+            {dot}
+            {project.bundleId}
+            {dot}
+            {frameworkSdkLabel(project)}
+            {dot}
+            {projectVersion}
+          </text>
+        </box>
         <text fg={color.muted}>
           {"runner "}
           <span fg={color.ink}>{local?.id ?? "none"}</span>
           {local
             ? ` ${local.os === "macos" ? "macOS" : "Linux"} ${local.osVersion}${local.xcode ? ` · Xcode ${local.xcode}` : ""}`
             : ""}
+          {local && framework === "exact" && local.exact ? ` · exact ${local.exact}` : ""}
+          {local && framework === "flutter" && local.flutter ? ` · Flutter ${local.flutter}` : ""}
           {remote ? (
             <>
               {dot}
@@ -77,6 +118,11 @@ export function BuildsScreen({ deck, selected, cols }: { deck: Deck; selected: n
             </>
           ) : null}
         </text>
+        {frameworkSupportsUpdates(framework) ? null : (
+          <text fg={color.faint}>
+            {`OTA updates are Expo only · ${frameworkLabels[framework].replace(/^Expo /, "")} apps ship through the stores`}
+          </text>
+        )}
       </Pane>
       {table}
     </>

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { demoDeck } from "../src/core/demo"
+import { demoDeck, demoExactDeck, demoSwiftDeck } from "../src/core/demo"
 import { pickedByDefault } from "../src/core/releasenotes"
 import { App } from "../src/tui/app/App"
 import { Shell } from "../src/tui/app/Shell"
@@ -28,6 +28,7 @@ import { CredentialsScreen, credentialsHints } from "../src/tui/screens/Credenti
 import { DevicesScreen, devicesHints } from "../src/tui/screens/Devices"
 import { EnvScreen, envHints } from "../src/tui/screens/Env"
 import { FirstRunScreen, firstRunHints } from "../src/tui/screens/FirstRun"
+import { FrameworkStatesScreen } from "../src/tui/screens/FrameworkStates"
 import { KeysOverlay, keysOverlayHints } from "../src/tui/screens/KeysOverlay"
 import { NewBuildScreen, newBuildHints } from "../src/tui/screens/NewBuild"
 import { initialNewBuild } from "../src/tui/screens/newBuildState"
@@ -169,6 +170,15 @@ export const previews: Record<string, { width: number; height: number; node: () 
       </Shell>
     ),
   },
+  "builds-exact": {
+    width: 112,
+    height: 26,
+    node: () => (
+      <Shell section="builds" counts={{ builds: 4, agents: 1, runners: 1 }} hints={buildsHints}>
+        <BuildsScreen deck={demoExactDeck()} selected={0} cols={112} />
+      </Shell>
+    ),
+  },
   compact: {
     width: 80,
     height: 20,
@@ -196,6 +206,19 @@ export const previews: Record<string, { width: number; height: number; node: () 
       const state = { ...initialNewBuild(deck), after: "submit" }
       return (
         <Shell section="builds" counts={{ builds: 1, agents: 3, runners: 2 }} hints={newBuildHints}>
+          <NewBuildScreen deck={deck} state={state} width={paneInnerWidth(112)} />
+        </Shell>
+      )
+    },
+  },
+  "newbuild-swift": {
+    width: 112,
+    height: 30,
+    node: () => {
+      const deck = demoSwiftDeck()
+      const state = { ...initialNewBuild(deck), after: "submit" }
+      return (
+        <Shell section="builds" counts={{ builds: 2, runners: 1 }} hints={newBuildHints}>
           <NewBuildScreen deck={deck} state={state} width={paneInnerWidth(112)} />
         </Shell>
       )
@@ -261,6 +284,28 @@ export const previews: Record<string, { width: number; height: number; node: () 
     node: () => (
       <Shell mode="setup" section="builds" counts={{}} hints={firstRunHints}>
         <FirstRunScreen deck={demoDeck()} selected={0} width={104} />
+      </Shell>
+    ),
+  },
+  "first-run-exact": {
+    width: 112,
+    height: 27,
+    node: () => {
+      const deck = demoExactDeck()
+      deck.runners = deck.runners.map((r) => ({ ...r, exact: undefined }))
+      return (
+        <Shell mode="setup" section="builds" counts={{}} hints={firstRunHints}>
+          <FirstRunScreen deck={deck} selected={0} width={104} />
+        </Shell>
+      )
+    },
+  },
+  "framework-states": {
+    width: 112,
+    height: 24,
+    node: () => (
+      <Shell mode="reference" section="builds" counts={{}} hints={[]}>
+        <FrameworkStatesScreen width={104} />
       </Shell>
     ),
   },
