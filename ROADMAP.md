@@ -132,6 +132,10 @@ Everything that didn't fit in v0.2.0.
 
 - **[NitroUI](https://nitro-ui.com/):** Margelo's React + TypeScript framework for native iOS and
   Android apps, which uses its own renderer and Nitro Modules instead of React Native's.
+- **Remote ShipDeck:** run ShipDeck on another machine, such as a VPS or a Mac mini, and drive it
+  from the TUI on your own computer: builds, logs, submits and updates run there, while the keys,
+  approvals and screens stay on your side. The connection goes over ssh with no ShipDeck server, and
+  store submissions and production publishes still wait for your approval.
 - **Exact OTA:** Expo Exact ships its own update mechanism; serve it from your storage like Expo updates.
 - **Store listing metadata:** screenshots, descriptions and keywords for both stores, kept in the repo.
 - **Team vault:** share credentials with teammates, encrypted to each person's key.
