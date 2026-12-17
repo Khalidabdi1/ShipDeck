@@ -32,6 +32,7 @@ import { channelHistory, UpdatesScreen, updatesHints } from "../screens/Updates"
 import { color, layout } from "../theme"
 import { nextChoice, permissionAfter, rolloutAfter, sectionAction, startBuild, unavailable } from "./actions"
 import { CompactShell } from "./CompactShell"
+import { keyName } from "./keys"
 import { type Flash, type Hint, Shell, type ShellProps } from "./Shell"
 import { SECTIONS, type SectionId, sectionByKey } from "./sections"
 
@@ -512,7 +513,7 @@ export function App({
     if (editing.current) return
     keyCount.current += 1
     setFlash(undefined)
-    const name = key.sequence === "%" || (key.shift && key.name === "5") ? "%" : key.name
+    const name = keyName(key)
     const enter = key.name === "return" || key.name === "enter"
     if (linePrompt) {
       if (name === "escape" || (key.ctrl && name === "c")) {
@@ -638,7 +639,7 @@ export function App({
       }
       return
     }
-    const question = key.name === "?" || key.sequence === "?"
+    const question = name === "?"
     if (showKeys) {
       if (question || key.name === "escape") setShowKeys(false)
       return
@@ -771,7 +772,7 @@ export function App({
         }
         if (name === "d") return planned("Viewing the full fingerprint diff")
         if (name === "s") return planned("Publishing to staging")
-        if (name === "!" || key.sequence === "!") return report("warn", "This update needs a new native build")
+        if (name === "!") return report("warn", "This update needs a new native build")
       }
       if (page.kind === "agentSession") {
         if (name === "p") return pauseAgent(currentAgent)
