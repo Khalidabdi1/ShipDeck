@@ -5,7 +5,7 @@ import type { Flash } from "./Shell"
 import type { SectionId } from "./sections"
 
 export function unavailable(action: string): Flash {
-  return { tone: "info", text: `${action} isn't available yet: it's planned for v0.1.0 (see ROADMAP.md).` }
+  return { tone: "info", text: `${action} isn't available yet (see ROADMAP.md).` }
 }
 
 export function nextChoice<T>(choices: readonly T[], current: T): T | undefined {

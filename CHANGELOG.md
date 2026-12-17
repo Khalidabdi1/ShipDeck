@@ -1,11 +1,16 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-17
 
-- Detect and build Expo Exact, Flutter, Swift, and Kotlin projects alongside Expo with the runner's installed toolchains.
+ShipDeck isn't Expo-only any more: build and submit Expo Exact, Flutter, Swift and Kotlin apps too.
+
+- Detect and build Expo Exact, Flutter, Swift, and Kotlin projects alongside Expo with the runner's installed toolchains. ShipDeck never installs a toolchain; a missing one stops the build with where to get it.
 - Submit an existing IPA to App Store Connect or AAB to Google Play with the same human confirmation as a ShipDeck build.
 - Upload IPAs through the App Store Connect API by default without Xcode. Submissions show Apple's upload ID, support `--no-wait`, and can use `--via altool` on macOS.
-- Warn when an iOS store build falls below ShipDeck's configured Xcode requirement.
+- Warn when Xcode is older than Apple's minimum for App Store uploads (Xcode 26 now, Xcode 27 from April 2027).
+- Framework badges in the TUI: Builds, New build, Runners (what each machine can build), First run and new problem states.
+- The Keys overlay opens with shift+/ in terminals that use the kitty keyboard protocol, and the footer now says shift+/.
+- `shipdeck --demo exact` and `--demo swift`, plus `bun run demo`, `demo:exact` and `demo:swift` from source.
 
 ## [0.1.0] - 2026-12-08
 

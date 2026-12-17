@@ -86,7 +86,7 @@ for (const width of [112, 80]) {
     await withDeck(
       {},
       async ({ press, frame, advance }) => {
-        const message = "Filtering isn't available yet: it's planned for v0.1.0 (see ROADMAP.md)."
+        const message = "Filtering isn't available yet (see ROADMAP.md)."
         await press("/")
         expect(frame()).toContain(message)
         expect(frame()).not.toContain(width === 80 ? "1-9 Section" : "n New build")
@@ -201,7 +201,7 @@ test("Env reveals the selected secret for ten seconds", async () => {
 test("starting a real build reports the exact planned-action wording", async () => {
   await withDeck({ deck: { ...demoDeck(), demo: false } }, async ({ press, frame }) => {
     await press("n", "RETURN")
-    expect(frame()).toContain("Starting builds isn't available yet: it's planned for v0.1.0 (see ROADMAP.md).")
+    expect(frame()).toContain("Starting builds isn't available yet (see ROADMAP.md).")
     expect(frame()).toContain("New build")
   })
 })
