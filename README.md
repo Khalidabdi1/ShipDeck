@@ -163,7 +163,7 @@ ShipDeck uses torlink-style navigation.
 | `1`–`9` | Jump to a section |
 | `enter` | Open the selected item or enter the section from the sidebar |
 | `esc` | Go back or close the keys overlay |
-| `?` | Show all keys |
+| `shift+/` (`?`) | Show all keys |
 | `q` | Quit |
 
 In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` to return to the sidebar.

@@ -77,5 +77,5 @@ export const devicesHints = [
   ["l", "Launch"],
   ["x", "Remove"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

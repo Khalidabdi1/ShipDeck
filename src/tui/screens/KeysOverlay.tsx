@@ -72,6 +72,6 @@ export function KeysOverlay({ width }: { width: number }) {
 }
 
 export const keysOverlayHints = [
-  ["?", "Close"],
+  ["shift+/", "Close"],
   ["esc", "Close"],
 ] as const

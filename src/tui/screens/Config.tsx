@@ -81,5 +81,5 @@ export const configHints = [
   ["e", "Open in $EDITOR"],
   ["v", "Validate"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

@@ -150,5 +150,5 @@ export const agentsHints = [
   ["e", "Edit permissions"],
   ["p", "Pause"],
   ["x", "Revoke token"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

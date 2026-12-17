@@ -137,5 +137,5 @@ export const buildsHints = [
   ["i", "Install"],
   ["s", "Submit"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

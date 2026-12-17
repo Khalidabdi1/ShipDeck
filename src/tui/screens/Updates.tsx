@@ -118,12 +118,12 @@ export const updatesHints = [
   ["b", "Roll back"],
   ["m", "Promote"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const
 
 /** Footer for a project that isn't Expo: the notice's own keys (Doop frame 28). */
 export const updatesExpoOnlyHints = [
   ["2", "Submit"],
   ["o", "Upload a file"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

@@ -149,5 +149,5 @@ export const buildLogHints = [
   ["c", "Cancel"],
   ["o", "Open artifact"],
   ["esc", "Back"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

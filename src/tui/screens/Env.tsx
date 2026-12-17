@@ -133,5 +133,5 @@ export const envHints = [
   ["v", "Reveal 10s"],
   ["p", "Pull .env"],
   ["x", "Delete"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

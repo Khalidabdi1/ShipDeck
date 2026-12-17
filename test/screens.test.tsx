@@ -27,7 +27,7 @@ test.each([
       "iOS ASC API key · Harbor Tide Ltd ✓ valid key 7F2K…",
       "AND Play service account · uploader ✓ valid json",
     ],
-    footer: "↑↓ Move n Submit a build t Track % Rollout enter Details tab Switch ? Keys",
+    footer: "↑↓ Move n Submit a build t Track % Rollout enter Details tab Switch shift+/ Keys",
   },
   {
     name: "updates",
@@ -42,7 +42,7 @@ test.each([
       "u_51a9 Hide promo banner on iPad · 3,870 devices · 100% · 3d",
       "u_0f42 Copy fixes on onboarding · 412 devices left · 6d",
     ],
-    footer: "p Publish % Rollout b Roll back m Promote tab Switch ? Keys",
+    footer: "p Publish % Rollout b Roll back m Promote tab Switch shift+/ Keys",
   },
   {
     name: "publish-blocked",
@@ -75,7 +75,7 @@ test.each([
       "esc Back i Install on device r Renew",
       "q Quit % Rollout percent y Copy as CLI command",
     ],
-    footer: "? Close esc Close",
+    footer: "shift+/ Close esc Close",
   },
   {
     name: "credentials",
@@ -88,7 +88,7 @@ test.each([
       "Upload keystore · harbor-upload.j… ✓ valid 2051",
       "~/.shipdeck/vault",
     ],
-    footer: "↑↓ Move g Generate r Renew u Upload file x Export tab Switch ? Keys",
+    footer: "↑↓ Move g Generate r Renew u Upload file x Export tab Switch shift+/ Keys",
   },
   {
     name: "devices",
@@ -101,7 +101,7 @@ test.each([
       "REGISTERED FOR AD-HOC (6 OF 100)",
       "Jonah's iPhone 15 · 00008120-7F… ✕ not in profile needs resign",
     ],
-    footer: "↑↓ Move i Install build a Add device (QR) l Launch x Remove tab Switch ? Keys",
+    footer: "↑↓ Move i Install build a Add device (QR) l Launch x Remove tab Switch shift+/ Keys",
   },
   {
     name: "config",
@@ -114,7 +114,7 @@ test.each([
       "Saved to ./shipdeck.json (commit it). Profiles also read from eas.json",
       'corners round (or "square", like torlink)',
     ],
-    footer: "↑↓ Move enter Edit value e Open in $EDITOR v Validate tab Switch ? Keys",
+    footer: "↑↓ Move enter Edit value e Open in $EDITOR v Validate tab Switch shift+/ Keys",
   },
   {
     name: "env",
@@ -127,7 +127,7 @@ test.each([
       "SENTRY_AUTH_TOKEN ••••••••••••3f9a secret build",
       "EXPO_PUBLIC_* values ship inside the app",
     ],
-    footer: "←→ Profile a Add enter Edit v Reveal 10s p Pull .env x Delete ? Keys",
+    footer: "←→ Profile a Add enter Edit v Reveal 10s p Pull .env x Delete shift+/ Keys",
   },
   {
     name: "agents",
@@ -146,7 +146,7 @@ test.each([
       "testers.”",
       "y Approve n Deny enter See its session",
     ],
-    footer: "a Add agent e Edit permissions p Pause x Revoke token ? Keys",
+    footer: "a Add agent e Edit permissions p Pause x Revoke token shift+/ Keys",
   },
   {
     name: "agent-session",
@@ -221,7 +221,7 @@ test.each([
       "OTA updates are Expo only · Exact apps ship through the stores",
       "10 AND app-drop 0.2.1 (10) ✕ exact not found local ◇ github-ci 1d",
     ],
-    footer: "↑↓ Move n New build enter Logs r Retry i Install s Submit tab Switch ? Keys",
+    footer: "↑↓ Move n New build enter Logs r Retry i Install s Submit tab Switch shift+/ Keys",
   },
   {
     name: "newbuild-swift",
@@ -254,7 +254,7 @@ test.each([
       "▌exact × exact not found get it: github.com/expo/exact",
       "▌kotlin ✓ JDK 21 · Android SDK 36",
     ],
-    footer: "↑↓ Move a Add ssh host c Check toolchain w Wipe cache x Remove tab Switch ? Keys",
+    footer: "↑↓ Move a Add ssh host c Check toolchain w Wipe cache x Remove tab Switch shift+/ Keys",
   },
   {
     name: "first-run-exact",

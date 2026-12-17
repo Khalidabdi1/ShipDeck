@@ -83,5 +83,5 @@ export const credentialsHints = [
   ["u", "Upload file"],
   ["x", "Export"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

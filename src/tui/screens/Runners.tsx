@@ -123,5 +123,5 @@ export const runnersHints = [
   ["w", "Wipe cache"],
   ["x", "Remove"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const

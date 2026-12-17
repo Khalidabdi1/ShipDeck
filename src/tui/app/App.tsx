@@ -1272,7 +1272,7 @@ export function App({
                   ["n", "New"],
                   ["enter", "Logs"],
                   ["r", "Retry"],
-                  ["?", "More"],
+                  ["shift+/", "More"],
                 ]
           }
           flash={flash}

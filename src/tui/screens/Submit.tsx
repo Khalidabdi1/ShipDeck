@@ -101,5 +101,5 @@ export const submitHints = [
   ["%", "Rollout"],
   ["enter", "Details"],
   ["tab", "Switch"],
-  ["?", "Keys"],
+  ["shift+/", "Keys"],
 ] as const
