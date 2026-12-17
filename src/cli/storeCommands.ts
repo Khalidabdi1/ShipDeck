@@ -445,7 +445,7 @@ export async function storeCommand(command: Command, args: string[], cwd = proce
       return usage(command, true)
     }
     const root = findProjectRoot(cwd)
-    if (!root && !binaryOption) throw new Error(`No Expo project found from ${cwd}.`)
+    if (!root && !binaryOption) throw new Error(`No supported project found from ${cwd}.`)
     refuseAgent("Store submission")
     if (!process.stdin.isTTY && !values.yes) throw new Error("Store submission requires --yes without a terminal.")
 

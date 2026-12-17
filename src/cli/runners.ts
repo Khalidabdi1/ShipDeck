@@ -29,7 +29,7 @@ export async function runnersCommand(args: string[], cwd = process.cwd()): Promi
   }
   const root = findProjectRoot(cwd)
   if (!root) {
-    console.error("No Expo project found.")
+    console.error("No supported project found.")
     return 1
   }
   try {

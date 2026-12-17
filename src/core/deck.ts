@@ -143,7 +143,7 @@ export async function loadDeck({
   readAppConfig?: Parameters<typeof readProject>[1]
 }): Promise<Deck> {
   const root = findProjectRoot(cwd)
-  if (!root) throw new Error(`No Expo project found from ${cwd}`)
+  if (!root) throw new Error(`No supported project found from ${cwd}`)
 
   const [project, { config, source }, notes] = await Promise.all([
     readProject(root, readAppConfig),

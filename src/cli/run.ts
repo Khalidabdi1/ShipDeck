@@ -44,7 +44,7 @@ export async function run(argv: string[]): Promise<number> {
         ...Object.values(PROJECT_USAGE).flat(),
         ...Object.values(STORE_USAGE).flat(),
         ...[MCP_USAGE, AGENTS_USAGE, RUNNERS_USAGE].flat(),
-        "shipdeck --demo",
+        "shipdeck --demo [expo|exact|swift]",
         "shipdeck --version",
       ].join("\n"),
     )
@@ -59,9 +59,16 @@ export async function run(argv: string[]): Promise<number> {
   if (cmd === "update" || cmd === "env" || cmd === "ci" || cmd === "serve" || cmd === "status")
     return projectCommand(cmd, argv.slice(1))
   if (cmd === "--demo") {
-    const { demoDeck } = await import("../core/demo")
+    // The Doop frames' demo projects: Harbor (Expo), Tidepool (Expo Exact, frame 24), Pocketlog (Swift, frame 25).
+    const { demoDeck, demoExactDeck, demoSwiftDeck } = await import("../core/demo")
+    const decks = { expo: demoDeck, exact: demoExactDeck, swift: demoSwiftDeck }
+    const kind = argv[1] ?? "expo"
+    if (!Object.hasOwn(decks, kind)) {
+      console.error("Usage: shipdeck --demo [expo|exact|swift]")
+      return 2
+    }
     const { openDeck } = await import("../tui/run")
-    await openDeck(demoDeck(Date.now()))
+    await openDeck(decks[kind as keyof typeof decks](Date.now()))
     return 0
   }
   if (cmd === undefined) return openProject(process.cwd())
@@ -73,7 +80,7 @@ async function openProject(cwd: string): Promise<number> {
   const { findProjectRoot, projectConfigFile, readProject } = await import("../core/project")
   const root = findProjectRoot(cwd)
   if (!root) {
-    console.error(`No Expo project found from ${cwd}. Try shipdeck --demo.`)
+    console.error(`No Expo, Expo Exact, Flutter, Swift or Kotlin project found from ${cwd}. Try shipdeck --demo.`)
     return 1
   }
 

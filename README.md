@@ -171,7 +171,7 @@ In Env, ← / → switch profiles while the content has focus. Use `h` or `tab` 
 | Command | What it does |
 | --- | --- |
 | `shipdeck` | Open the terminal UI in an Expo, Expo Exact, Flutter, Swift or Kotlin project |
-| `shipdeck --demo` | Open the built-in demo |
+| `shipdeck --demo [expo\|exact\|swift]` | Open a built-in demo: an Expo, Expo Exact or Swift project |
 | `shipdeck --version` | Print the version |
 | `shipdeck --help` | Show available commands |
 | `shipdeck build -p ios\|android\|all --profile <name>` | Run a local native build |

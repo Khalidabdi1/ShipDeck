@@ -165,7 +165,7 @@ export async function projectCommand(command: Command, args: string[], cwd = pro
 
   const root = findProjectRoot(cwd)
   if (!root) {
-    console.error(`No Expo project found from ${cwd}.`)
+    console.error(`No supported project found from ${cwd}.`)
     return 1
   }
   try {

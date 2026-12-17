@@ -30,7 +30,7 @@ export async function mcpCommand(args: string[], cwd = process.cwd()): Promise<n
       }
       const root = findProjectRoot(cwd)
       if (!root) {
-        console.error("No Expo project found.")
+        console.error("No supported project found.")
         return 1
       }
       const updateStore = openUpdateStore(root)
